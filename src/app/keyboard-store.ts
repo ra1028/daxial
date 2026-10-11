@@ -1,13 +1,13 @@
 import { clone, create } from '@bufbuild/protobuf'
 import { type EncoderModel, type KeyboardModel, loadKeyboard } from '../device/model'
 import { DeviceSession } from '../device/session'
-import { BehaviorBindingSchema, KeymapSchema } from '../gen/keymap_pb.js'
+import { BehaviorBindingSchema, type Keymap, KeymapSchema } from '../gen/keymap_pb.js'
 import type { BindingValue } from '../keymap/params'
 import type { Transport } from '../rpc/transport'
 import type { RsrBindingTarget } from '../subsystems/rsr'
 
 export interface ConnectedKeyboard extends KeyboardModel {
-  /** The firmware's own answer: keymap edits held in RAM that a power cycle would lose. */
+  /** Edits held in RAM that a power cycle would lose. */
   unsaved: boolean
 }
 
@@ -18,6 +18,8 @@ export interface StoreState {
   busy: boolean
   error: string | null
 }
+
+const namesOf = (keymap: Keymap) => new Map(keymap.layers.map((layer) => [layer.id, layer.name]))
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
@@ -32,6 +34,9 @@ export class KeyboardStore {
   /** Bumped by every connect and disconnect, so a connect that was overtaken can tell and back out. */
   private generation = 0
   private queue: Promise<void> = Promise.resolve()
+  // The firmware does not count a renamed layer as unsaved and does not undo it on discard, so the
+  // names as last known saved are kept here to answer both.
+  private savedLayerNames = new Map<number, string>()
   private readonly listeners = new Set<() => void>()
 
   subscribe = (listener: () => void): (() => void) => {
@@ -52,7 +57,8 @@ export class KeyboardStore {
       opened.client.onNotification(({ subsystem }) => {
         if (subsystem.case !== 'keymap' || this.session !== opened) return
         const { notificationType } = subsystem.value
-        if (notificationType.case === 'unsavedChangesStatusChanged') this.patchKeyboard({ unsaved: notificationType.value })
+        if (notificationType.case !== 'unsavedChangesStatusChanged' || !this.state.keyboard) return
+        this.patchKeyboard({ unsaved: notificationType.value || this.namesDiffer(this.state.keyboard.keymap) })
       })
       opened.client.onClose(() => {
         if (this.session !== opened) return
@@ -63,6 +69,7 @@ export class KeyboardStore {
       const unsaved = await opened.studio.checkUnsavedChanges()
       if (generation !== this.generation) return void (await opened.close())
       this.session = opened
+      this.savedLayerNames = namesOf(model.keymap)
       this.update({ phase: 'connected', keyboard: { ...model, unsaved } })
     } catch (error) {
       await session?.close()
@@ -95,22 +102,42 @@ export class KeyboardStore {
       const keymap = clone(KeymapSchema, keyboard.keymap)
       const layer = keymap.layers.find((candidate) => candidate.id === layerId)
       if (layer) layer.bindings[keyPosition] = create(BehaviorBindingSchema, binding)
-      this.patchKeyboard({ keymap, unsaved: await session.studio.checkUnsavedChanges() })
+      await this.patchKeymap(session, keymap)
+    })
+  }
+
+  /** Takes effect at once, in RAM, like a key binding. */
+  setLayerName(layerId: number, name: string): Promise<void> {
+    return this.run(async (session, keyboard) => {
+      await session.studio.setLayerName(layerId, name, keyboard.keymap.maxLayerNameLength)
+      await this.patchKeymap(session, await session.studio.getKeymap())
     })
   }
 
   saveChanges(): Promise<void> {
-    return this.run(async (session) => {
+    return this.run(async (session, keyboard) => {
       await session.studio.saveChanges()
-      this.patchKeyboard({ unsaved: await session.studio.checkUnsavedChanges() })
+      this.savedLayerNames = namesOf(keyboard.keymap)
+      await this.patchKeymap(session, keyboard.keymap)
     })
   }
 
   discardChanges(): Promise<void> {
-    return this.run(async (session) => {
+    return this.run(async (session, keyboard) => {
       await session.studio.discardChanges()
-      const keymap = await session.studio.getKeymap()
-      this.patchKeyboard({ keymap, unsaved: await session.studio.checkUnsavedChanges() })
+      const stuck: string[] = []
+      for (const layer of (await session.studio.getKeymap()).layers) {
+        const saved = this.savedLayerNames.get(layer.id) ?? ''
+        if (layer.name === saved) continue
+        if (saved === '') stuck.push(layer.name)
+        else await session.studio.setLayerName(layer.id, saved, keyboard.keymap.maxLayerNameLength)
+      }
+      await this.patchKeymap(session, await session.studio.getKeymap())
+      if (stuck.length > 0) {
+        throw new Error(
+          `The firmware cannot clear a layer name once set, so ${stuck.join(', ')} stays until you save it or restart the keyboard.`,
+        )
+      }
     })
   }
 
@@ -153,6 +180,15 @@ export class KeyboardStore {
     })
     this.queue = next
     return next
+  }
+
+  private async patchKeymap(session: DeviceSession, keymap: Keymap): Promise<void> {
+    const unsaved = (await session.studio.checkUnsavedChanges()) || this.namesDiffer(keymap)
+    this.patchKeyboard({ keymap, unsaved })
+  }
+
+  private namesDiffer(keymap: Keymap): boolean {
+    return keymap.layers.some((layer) => layer.name !== (this.savedLayerNames.get(layer.id) ?? ''))
   }
 
   private patchKeyboard(patch: Partial<ConnectedKeyboard>): void {

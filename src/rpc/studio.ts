@@ -83,6 +83,22 @@ export class StudioApi {
     }
   }
 
+  /**
+   * Changes RAM only. `maxLength` is the keymap's `maxLayerNameLength`, which counts the terminator:
+   * the firmware refuses a name of exactly that many bytes, does not answer at all for a longer one,
+   * and treats an empty name as "leave it unchanged". All three are rejected here instead.
+   */
+  async setLayerName(layerId: number, name: string, maxLength: number): Promise<void> {
+    const bytes = new TextEncoder().encode(name).length
+    if (bytes === 0 || bytes >= maxLength) throw new StudioRequestError('set_layer_props', 'INVALID_NAME')
+    const request = create(keymap.SetLayerPropsRequestSchema, { layerId, name })
+    const result = pick(await this.keymap({ case: 'setLayerProps', value: request }), 'setLayerProps')
+    if (result !== keymap.SetLayerPropsResponse.SET_LAYER_PROPS_RESP_OK) {
+      const code = keymap.SetLayerPropsResponse[result]?.replace('SET_LAYER_PROPS_RESP_ERR_', '') ?? String(result)
+      throw new StudioRequestError('set_layer_props', code)
+    }
+  }
+
   async checkUnsavedChanges(): Promise<boolean> {
     return pick(await this.keymap({ case: 'checkUnsavedChanges', value: true }), 'checkUnsavedChanges')
   }

@@ -25,6 +25,10 @@ type ResponseBody = studio.RequestResponse['subsystem']
 export function createFakeKeyboard(seed: KeyboardModel): Transport {
   const saved = clone(keymap.KeymapSchema, seed.keymap)
   let working = clone(keymap.KeymapSchema, seed.keymap)
+  // Layer names follow the firmware's separate bookkeeping: they never count as unsaved, and a discard
+  // restores only names that were saved at some point, leaving a never-saved rename in place.
+  const savedNames = new Map<number, string>()
+  const renamed = new Set<number>()
   const encoders = (seed.encoders ?? []).map((encoder) => ({
     sensor: encoder.sensor,
     layers: encoder.layers.map((layer) => clone(rsr.LayerBindingsSchema, layer)),
@@ -36,7 +40,9 @@ export function createFakeKeyboard(seed: KeyboardModel): Transport {
   const send = (type: studio.Response['type']) =>
     output.enqueue(encodeFrame(toBinary(studio.ResponseSchema, create(studio.ResponseSchema, { type }))))
 
-  const isUnsaved = () => !equals(keymap.KeymapSchema, saved, working)
+  const bindingsOf = (map: keymap.Keymap) =>
+    create(keymap.KeymapSchema, { layers: map.layers.map(({ id, bindings }) => ({ id, bindings })) })
+  const isUnsaved = () => !equals(keymap.KeymapSchema, bindingsOf(saved), bindingsOf(working))
 
   const mutateKeymap = (mutate: () => void) => {
     const before = isUnsaved()
@@ -96,6 +102,40 @@ export function createFakeKeyboard(seed: KeyboardModel): Transport {
     return keymap.SetLayerBindingResponse.SET_LAYER_BINDING_RESP_OK
   }
 
+  const notifyUnsaved = () => {
+    const notification = create(keymap.NotificationSchema, {
+      notificationType: { case: 'unsavedChangesStatusChanged', value: true },
+    })
+    queueMicrotask(() =>
+      send({ case: 'notification', value: create(studio.NotificationSchema, { subsystem: { case: 'keymap', value: notification } }) }),
+    )
+  }
+
+  const setLayerProps = (request: keymap.SetLayerPropsRequest): keymap.SetLayerPropsResponse => {
+    if (request.name === '') return keymap.SetLayerPropsResponse.SET_LAYER_PROPS_RESP_OK
+    const layer = working.layers.find((candidate) => candidate.id === request.layerId)
+    if (!layer) return keymap.SetLayerPropsResponse.SET_LAYER_PROPS_RESP_ERR_INVALID_ID
+    if (new TextEncoder().encode(request.name).length >= working.maxLayerNameLength) {
+      return keymap.SetLayerPropsResponse.SET_LAYER_PROPS_RESP_ERR_GENERIC
+    }
+    layer.name = request.name
+    renamed.add(layer.id)
+    notifyUnsaved()
+    return keymap.SetLayerPropsResponse.SET_LAYER_PROPS_RESP_OK
+  }
+
+  const saveNames = () => {
+    for (const id of renamed) savedNames.set(id, working.layers.find((layer) => layer.id === id)?.name ?? '')
+    renamed.clear()
+  }
+
+  const discardKeymap = () => {
+    const names = new Map(working.layers.map((layer) => [layer.id, layer.name]))
+    working = clone(keymap.KeymapSchema, saved)
+    for (const layer of working.layers) layer.name = savedNames.get(layer.id) ?? names.get(layer.id) ?? layer.name
+    renamed.clear()
+  }
+
   const handleKeymap = (request: keymap.Request): keymap.Response['responseType'] | null => {
     switch (request.requestType.case) {
       case 'getKeymap':
@@ -106,14 +146,17 @@ export function createFakeKeyboard(seed: KeyboardModel): Transport {
         return { case: 'setLayerBinding', value: setLayerBinding(request.requestType.value) }
       case 'checkUnsavedChanges':
         return { case: 'checkUnsavedChanges', value: isUnsaved() }
+      case 'setLayerProps':
+        return { case: 'setLayerProps', value: setLayerProps(request.requestType.value) }
       case 'saveChanges':
         mutateKeymap(() => void (saved.layers = clone(keymap.KeymapSchema, working).layers))
+        saveNames()
         return {
           case: 'saveChanges',
           value: create(keymap.SaveChangesResponseSchema, { result: { case: 'ok', value: true } }),
         }
       case 'discardChanges':
-        mutateKeymap(() => void (working = clone(keymap.KeymapSchema, saved)))
+        mutateKeymap(discardKeymap)
         return { case: 'discardChanges', value: true }
       default:
         return null

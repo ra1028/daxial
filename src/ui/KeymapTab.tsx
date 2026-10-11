@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import type { ConnectedKeyboard, KeyboardStore } from '../app/keyboard-store'
 import { BindingEditor } from './BindingEditor'
 import { describeContext, layerLabels } from './context'
@@ -8,6 +8,42 @@ interface Props {
   keyboard: ConnectedKeyboard
   store: KeyboardStore
   busy: boolean
+}
+
+const byteLength = (text: string) => new TextEncoder().encode(text).length
+
+function LayerNameField(props: { name: string; maxBytes: number; disabled: boolean; onRename(name: string): void }) {
+  const id = useId()
+  const [typed, setTyped] = useState<string | null>(null)
+  const text = typed ?? props.name
+  const tooLong = byteLength(text.trim()) > props.maxBytes
+  const commit = () => {
+    const next = text.trim()
+    setTyped(null)
+    if (next !== '' && next !== props.name && !tooLong) props.onRename(next)
+  }
+  return (
+    <div className="mt-auto flex flex-col gap-1 border-t border-border-subtle px-2 pt-3">
+      <label htmlFor={id} className="text-[11px] font-semibold uppercase tracking-wide text-fg-subtle">
+        Layer name
+      </label>
+      <input
+        id={id}
+        value={text}
+        placeholder="Unnamed"
+        disabled={props.disabled}
+        aria-invalid={tooLong}
+        aria-describedby={`${id}-hint`}
+        onChange={(event) => setTyped(event.target.value)}
+        onBlur={commit}
+        onKeyDown={(event) => event.key === 'Enter' && event.currentTarget.blur()}
+        className="h-8 w-full rounded-md border border-border bg-surface-0 px-2 text-sm aria-invalid:border-danger disabled:opacity-60"
+      />
+      <p id={`${id}-hint`} className={`text-[11px] ${tooLong ? 'text-danger' : 'text-fg-subtle'}`}>
+        {tooLong ? `Too long: at most ${props.maxBytes} bytes.` : 'Enter to apply. A name cannot be cleared once set.'}
+      </p>
+    </div>
+  )
 }
 
 export function KeymapTab({ keyboard, store, busy }: Props) {
@@ -38,6 +74,13 @@ export function KeymapTab({ keyboard, store, busy }: Props) {
               {each.label}
             </button>
           ))}
+          <LayerNameField
+            key={layer.id}
+            name={layer.name}
+            maxBytes={keyboard.keymap.maxLayerNameLength - 1}
+            disabled={busy}
+            onRename={(name) => void store.setLayerName(layer.id, name)}
+          />
         </nav>
         <div className="flex min-w-0 flex-1 items-center overflow-auto p-6">
           <KeyboardView keys={keys} layer={layer} context={describeContext(keyboard)} selected={selected} onSelect={setSelected} />

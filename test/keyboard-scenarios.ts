@@ -97,6 +97,28 @@ export function describeKeyboard(name: string, { open, flashWrites }: ScenarioOp
       expect(await session.studio.checkUnsavedChanges()).toBe(false)
     })
 
+    it('renames a layer in RAM without the firmware counting it as unsaved, and keeps it across a discard', async () => {
+      const layers = (await session.studio.getKeymap()).layers
+      const index = layers.length - 1
+      const { id } = layers[index]
+      const max = model.keymap.maxLayerNameLength
+      // The name the app shows for an unnamed layer anyway, so hardware is left looking the same.
+      const name = `Layer ${index}`
+      const nameOf = async () => (await session.studio.getKeymap()).layers.find((layer) => layer.id === id)!.name
+
+      await session.studio.setLayerName(id, name, max)
+      expect(await nameOf()).toBe(name)
+      expect(await session.studio.checkUnsavedChanges()).toBe(false)
+      await session.studio.discardChanges()
+      expect(await nameOf()).toBe(name)
+
+      for (const invalid of ['', 'x'.repeat(max), 'x'.repeat(max + 1)]) {
+        await expect(session.studio.setLayerName(id, invalid, max)).rejects.toMatchObject({ code: 'INVALID_NAME' })
+      }
+      await expect(session.studio.setLayerName(9999, 'x', max)).rejects.toMatchObject({ code: 'INVALID_ID' })
+      expect(await nameOf()).toBe(name)
+    })
+
     it.runIf(flashWrites)('keeps a saved key edit across a discard', async () => {
       const { layerId, keyPosition, original, replacement } = pickKey()
       try {

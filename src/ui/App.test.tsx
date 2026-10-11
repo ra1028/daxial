@@ -128,6 +128,19 @@ describe('App', () => {
     expect(tap).toHaveProperty('value', '20')
   })
 
+  it('renames the selected layer and offers to save it', async () => {
+    const user = await connect()
+    await user.click(screen.getByRole('button', { name: 'Layer 2' }))
+    const field = screen.getByRole('textbox', { name: 'Layer name' })
+    await user.type(field, 'Symbols{Enter}')
+    expect(await screen.findByRole('button', { name: 'Symbols' })).toBeDefined()
+    expect(await screen.findByText('Unsaved keymap changes')).toBeDefined()
+
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Keymap saved')).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Symbols' })).toBeDefined()
+  })
+
   it('explains the missing encoder screen when the firmware has no runtime encoder bindings', async () => {
     const user = await connect(fake({ encoders: null }))
     await user.click(screen.getByRole('tab', { name: 'Encoders' }))

@@ -93,6 +93,48 @@ describe('KeyboardStore', () => {
     expect(store.getState()).toMatchObject({ phase: 'disconnected', keyboard: null, error: 'The keyboard disconnected.' })
   })
 
+  it('counts a renamed layer as unsaved until saved, though the firmware does not', async () => {
+    const { store, keyboard } = await connected()
+    const { id } = keyboard().keymap.layers[2]
+    await store.setLayerName(id, 'Symbols')
+    expect(keyboard().keymap.layers[2].name).toBe('Symbols')
+    expect(keyboard().unsaved).toBe(true)
+
+    await store.saveChanges()
+    expect(keyboard().unsaved).toBe(false)
+    expect(keyboard().keymap.layers[2].name).toBe('Symbols')
+  })
+
+  it('puts a saved layer name back on discard', async () => {
+    const { store, keyboard } = await connected()
+    const { id } = keyboard().keymap.layers[2]
+    await store.setLayerName(id, 'Symbols')
+    await store.saveChanges()
+    await store.setLayerName(id, 'Sym')
+    await store.discardChanges()
+    expect(keyboard().keymap.layers[2].name).toBe('Symbols')
+    expect(keyboard().unsaved).toBe(false)
+    expect(store.getState().error).toBeNull()
+  })
+
+  it('says so when a first-time layer name cannot be discarded', async () => {
+    const { store, keyboard } = await connected()
+    const { id } = keyboard().keymap.layers[2]
+    await store.setLayerName(id, 'Symbols')
+    await store.discardChanges()
+    expect(keyboard().keymap.layers[2].name).toBe('Symbols')
+    expect(keyboard().unsaved).toBe(true)
+    expect(store.getState().error).toContain('cannot clear a layer name')
+  })
+
+  it('refuses a layer name the firmware would not answer for', async () => {
+    const { store, keyboard } = await connected()
+    const { id } = keyboard().keymap.layers[2]
+    await store.setLayerName(id, 'x'.repeat(keyboard().keymap.maxLayerNameLength))
+    expect(store.getState().error).toContain('INVALID_NAME')
+    expect(keyboard().keymap.layers[2].name).toBe('')
+  })
+
   it('keeps both edits when two are issued without waiting for the first', async () => {
     const { store, keyboard, replacement } = await connected()
     const layerId = keyboard().keymap.layers[0].id
