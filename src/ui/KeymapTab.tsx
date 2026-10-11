@@ -119,12 +119,28 @@ function KeymapScreen({ keyboard, store, busy, layer, onLayerChange, suspended, 
     if (to.length === from.length && to.some((position, index) => position !== from[index])) {
       return void write(to.map((position, index) => [position, clipboard.get(from[index])!]))
     }
+    // One key selected: the block starts there, each key as far from it as it was from the block's first.
+    if (to.length === 1 && to[0] !== from[0]) {
+      const moved = from.map((position) => position - from[0] + to[0])
+      if (moved.every((position) => position < keys.length)) {
+        void write(moved.map((position, index) => [position, clipboard.get(from[index])!]))
+        return setSelected(moved)
+      }
+    }
     void write([...clipboard.entries()])
     setSelected([...clipboard.keys()])
   }
   const startListening = () => {
     setUnknownKey(false)
     setListening(true)
+  }
+  // The field goes away; the focus goes to the layer it named rather than nowhere.
+  const endRenaming = () => {
+    setRenaming(false)
+    // Only when the field's going left the focus nowhere: a click elsewhere keeps what it chose.
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body) screen.current?.querySelector<HTMLElement>('.rail .row.on')?.focus()
+    })
   }
   const startRenaming = () => {
     setListening(false)
@@ -298,10 +314,10 @@ function KeymapScreen({ keyboard, store, busy, layer, onLayerChange, suspended, 
               autoFocus
               hint={`${layer.name === '' ? `Shown as ${layerLabel} until named. ` : ''}Enter to apply. A name cannot be cleared once set.`}
               check={tooLongFor(keyboard.keymap.maxLayerNameLength - 1)}
-              onCancel={() => setRenaming(false)}
+              onCancel={endRenaming}
               onCommit={(name) => {
                 if (name.trim() !== '') void store.setLayerName(layer.id, name.trim())
-                setRenaming(false)
+                endRenaming()
               }}
             />
           ) : (
@@ -384,12 +400,12 @@ function KeymapScreen({ keyboard, store, busy, layer, onLayerChange, suspended, 
           ) : (
             <>
               <Section title="Quick">
-                {quickButton('Press a key', 'The next key you press goes here', 'A', 'Enter', startListening)}
+                {quickButton('Press a key', 'Takes the next key you press', 'A', 'Enter', startListening)}
                 {transparent &&
-                  quickButton('Fall through', 'Use whatever the layer below has', '▽', '⌫', () =>
+                  quickButton('Fall through', 'Whatever the layer below has', '▽', '⌫', () =>
                     setAll({ behaviorId: transparent.id, param1: 0, param2: 0 }),
                   )}
-                {none && quickButton('Nothing', 'The key does nothing on this layer', '✕', 'X', () => setAll({ behaviorId: none.id, param1: 0, param2: 0 }))}
+                {none && quickButton('Nothing', 'Does nothing on this layer', '✕', 'X', () => setAll({ behaviorId: none.id, param1: 0, param2: 0 }))}
               </Section>
               <Section title="Or choose">
               <BindingEditor
@@ -419,12 +435,12 @@ function KeymapScreen({ keyboard, store, busy, layer, onLayerChange, suspended, 
           ) : (
             <>
               <Section title="Set all of them to">
+                {quickButton('Press a key', 'Takes the next key you press', 'A', 'Enter', startListening)}
                 {transparent &&
-                  quickButton('Fall through', 'Use whatever the layer below has', '▽', '⌫', () =>
+                  quickButton('Fall through', 'Whatever the layer below has', '▽', '⌫', () =>
                     setAll({ behaviorId: transparent.id, param1: 0, param2: 0 }),
                   )}
-                {none && quickButton('Nothing', 'The key does nothing on this layer', '✕', 'X', () => setAll({ behaviorId: none.id, param1: 0, param2: 0 }))}
-                {quickButton('One key', 'Press Enter, then the key', 'A', 'Enter', startListening)}
+                {none && quickButton('Nothing', 'Does nothing on this layer', '✕', 'X', () => setAll({ behaviorId: none.id, param1: 0, param2: 0 }))}
               </Section>
               <Section title="Or move what they have">
                 <div className="hstack flex-wrap">
@@ -435,7 +451,7 @@ function KeymapScreen({ keyboard, store, busy, layer, onLayerChange, suspended, 
                     Paste <Kbd>⌘V</Kbd>
                   </button>
                 </div>
-                <span className="help">One copied key goes to every selected key. Several go onto as many selected keys, in order; with another number selected they go back where they came from.</span>
+                <span className="help">One copied key goes to every selected key. A copied block starts at a single selected key, or goes onto as many selected keys in order.</span>
                 <SelectField
                   label="Copy these keys from another layer"
                   value={-1}

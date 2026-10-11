@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { ConnectedKeyboard, KeyboardStore } from '../app/keyboard-store'
 import type { DeviceSession } from '../device/session'
-import { describeBinding, type DescribeContext } from '../keymap/describe'
+import { bindingPhrase, describeBinding } from '../keymap/describe'
 import { type BindingValue, normalizeBinding } from '../keymap/params'
 import {
   COMBO_LIMITS,
@@ -49,10 +49,7 @@ const SOURCE_TEXT: Record<ComboSource, string> = {
 /** The combo's layer mask counts layers by their place in the keymap, not by layer id. */
 const MASK_BITS = 32
 
-const bindingText = (binding: BindingValue, context: DescribeContext) => {
-  const { primary, secondary } = describeBinding(binding, context)
-  return [primary, secondary].filter(Boolean).join(' ') || 'no action'
-}
+const bindingText = bindingPhrase
 
 /** A time that either follows the shared setting (0 on the wire) or replaces it for this combo. */
 function InheritedMs(props: {
@@ -177,6 +174,13 @@ export function CombosTab({ keyboard, store, busy, revision }: Props) {
     apply({ keyPositions })
   }
 
+  const sameKeys = (a: readonly number[], b: readonly number[]) => a.length === b.length && a.every((position) => b.includes(position))
+  // Two combos clash only where both are on and work on a common layer; no layers chosen means every layer.
+  const meets = (a: number, b: number) => a === 0 || b === 0 || (a & b) !== 0
+  const twin =
+    shownKeys.length < COMBO_LIMITS.minKeyPositions || !config.enabled
+      ? undefined
+      : slots.find((each, index) => index !== slot && each && !isEmptyCombo(each) && each.enabled && meets(each.layerMask, config.layerMask) && sameKeys(each.keyPositions, shownKeys))
   const chosen = shownKeys.length
   const short = COMBO_LIMITS.minKeyPositions - chosen
   const source = empty ? ComboSource.EMPTY : (combo?.source ?? ComboSource.EMPTY)
@@ -208,7 +212,7 @@ export function CombosTab({ keyboard, store, busy, revision }: Props) {
               + New combo
             </button>
           )}
-          {firstEmpty === -1 && <span className="help px-3 pt-2">Every combo is in use. Delete one to make room.</span>}
+          {firstEmpty === -1 && <span className="help px-3 pt-2">All {slots.length} combos exist. Delete one to make room.</span>}
         </RailGroup>
         <RailGroup title="All combos">
           <RailItem selected={timing} onSelect={() => select('timing')}>
@@ -304,7 +308,14 @@ export function CombosTab({ keyboard, store, busy, revision }: Props) {
                       type="button"
                       className="btn primary"
                       disabled={busy || chosen < COMBO_LIMITS.minKeyPositions}
-                      onClick={() => void write((combos) => combos.setCombo(slot, config)).then(() => setDraft({ slot, keyPositions: [], binding: null }))}
+                      onClick={() =>
+                        void write((combos) => combos.setCombo(slot, config)).then(() => {
+                          // A combo the keyboard refused is still a draft to correct.
+                          if (store.getState().error !== null) return
+                          setDraft({ slot, keyPositions: [], binding: null })
+                          focusSelected()
+                        })
+                      }
                     >
                       Add combo
                     </button>
@@ -353,6 +364,12 @@ export function CombosTab({ keyboard, store, busy, revision }: Props) {
                   </div>
                 </div>
               </div>
+            )}
+
+            {twin && (
+              <p className="note" role="status">
+                {twin.name || 'Another combo'} uses the same keys. On a layer both work on, only one of them can run.
+              </p>
             )}
 
             <Section title="What it does">

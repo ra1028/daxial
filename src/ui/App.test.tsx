@@ -137,13 +137,18 @@ describe('App', () => {
     await user.clear(tap)
     await user.type(tap, '5000')
     expect(screen.getByText('A whole number between 0 and 1000')).toBeDefined()
-    // This field feeds its draft on every valid keystroke, so on leaving it shows what the draft holds.
+    // This field feeds its draft as it is typed, but never with part of a refused number: the draft
+    // went back to where the edit began, and on leaving the field shows that.
+    expect(screen.getByRole('button', { name: 'Write to keyboard' })).toHaveProperty('disabled', true)
     await user.tab()
-    expect(tap).toHaveProperty('value', '500')
+    expect(tap).toHaveProperty('value', '20')
     // Escape goes back to where the edit began.
     await user.click(tap)
-    await user.keyboard('1{Escape}')
-    expect(tap).toHaveProperty('value', '500')
+    await user.keyboard('1')
+    expect(screen.getByRole('button', { name: 'Write to keyboard' })).toHaveProperty('disabled', false)
+    await user.keyboard('{Escape}')
+    expect(tap).toHaveProperty('value', '20')
+    expect(screen.getByRole('button', { name: 'Write to keyboard' })).toHaveProperty('disabled', true)
   })
 
   it('renames the selected layer and offers to save it', async () => {
@@ -293,7 +298,7 @@ describe('App', () => {
     const rail = await screen.findByRole('navigation', { name: 'Combos' })
     // Four combos, the row that starts a new one, and the shared timing.
     expect(within(rail).getAllByRole('button')).toHaveLength(6)
-    expect(within(rail).getByRole('button', { name: /^to_device\s*Tab \+ B · Layer 7 MO$/ })).toBeDefined()
+    expect(within(rail).getByRole('button', { name: /^to_device\s*Tab \+ B · MO Layer 7$/ })).toBeDefined()
     expect(within(rail).getByRole('button', { name: '+ New combo' })).toBeDefined()
 
     const main = screen.getByRole('main')
@@ -350,7 +355,7 @@ describe('App', () => {
     await user.click(screen.getByRole('button', { name: 'Discard' }))
     await screen.findByText('All changes saved')
     await vi.waitFor(() => expect(screen.getByRole('spinbutton', { name: 'Keys must land within' })).toHaveProperty('value', '50'))
-    await user.click(await screen.findByRole('button', { name: /^to_device\s*Tab \+ B · Layer 7 MO$/ }))
+    await user.click(await screen.findByRole('button', { name: /^to_device\s*Tab \+ B · MO Layer 7$/ }))
     expect(screen.getByRole('checkbox', { name: 'Layer 2' }).getAttribute('aria-checked')).toBe('false')
     expect(screen.getByRole('spinbutton', { name: 'Keys must land within' })).toHaveProperty('value', '50')
     expect(screen.queryByText('Only this combo')).toBeNull()
@@ -372,7 +377,7 @@ describe('App', () => {
     await user.selectOptions(within(editor).getByRole('combobox', { name: 'Behavior' }), 'Toggle Layer')
     await user.click(add())
 
-    await screen.findByRole('button', { name: /^Unnamed\s*Q \+ W · Layer 0 TG$/ })
+    await screen.findByRole('button', { name: /^Unnamed\s*Q \+ W · TG Layer 0$/ })
     expect(within(editor).getByText('Added by you')).toBeDefined()
     expect(screen.getByText('Unsaved changes')).toBeDefined()
   })
@@ -451,15 +456,16 @@ describe('App', () => {
     const field = await screen.findByRole('textbox', { name: 'New macro' })
     await user.type(field, 'x'.repeat(25))
     expect(screen.getByRole('button', { name: 'Create' })).toHaveProperty('disabled', true)
-    expect(screen.getByText('Too long: at most 24 bytes.')).toBeDefined()
+    expect(screen.getByText('Too long: at most 24 characters.')).toBeDefined()
 
     await user.clear(field)
     await user.type(field, 'twin{Enter}')
     await screen.findByRole('main', { name: 'Macro twin' })
     await user.click(screen.getByRole('button', { name: '+ New macro' }))
     await user.type(screen.getByRole('textbox', { name: 'New macro' }), 'twin{Enter}')
-    expect((await screen.findByRole('alert')).textContent).toContain('A macro with that name already exists')
-    // The refused name is still there to correct.
+    // A name that is taken is refused in the field, before the keyboard is asked.
+    expect(screen.getByText('A macro has that name already.')).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Create' })).toHaveProperty('disabled', true)
     expect(screen.getByRole('textbox', { name: 'New macro' })).toHaveProperty('value', 'twin')
   })
 

@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import type { ConnectedKeyboard, KeyboardStore } from '../app/keyboard-store'
 import type { Binding as RsrBindingMessage } from '../gen/cormoran/rsr/custom_pb.js'
-import { type BindingDescription, describeBinding } from '../keymap/describe'
+import { describeBinding, phraseOf } from '../keymap/describe'
 import { isTwoAxisBehavior } from '../keymap/two-axis'
 import type { RotationDirection, RsrBinding } from '../subsystems/rsr'
 import { BindingEditor } from './BindingEditor'
@@ -43,7 +43,7 @@ const humanize = (name: string) => {
   return SENSOR_NAMES[name] ?? words.charAt(0).toUpperCase() + words.slice(1)
 }
 
-const phrase = (description: BindingDescription) => [description.secondary, description.primary].filter(Boolean).join(' ')
+const phrase = phraseOf
 
 export function EncodersTab({ keyboard, store, busy }: Props) {
   const [selection, setSelection] = useState<Selection | null>(null)
@@ -88,7 +88,7 @@ export function EncodersTab({ keyboard, store, busy }: Props) {
         <ScreenHead title="Encoders">What each turn does, layer by layer. Select a turn to change it.</ScreenHead>
         <div
           ref={table}
-          className="grid grid-cols-[repeat(auto-fit,minmax(400px,1fr))] gap-[14px]"
+          className="grid grid-cols-[repeat(auto-fit,minmax(360px,1fr))] gap-[14px]"
           onKeyDown={(event) => {
             const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -2, ArrowDown: 2 }[event.key]
             if (step === undefined || !(event.target instanceof HTMLElement) || !event.target.classList.contains('cell')) return
@@ -143,7 +143,7 @@ export function EncodersTab({ keyboard, store, busy }: Props) {
                           <button
                             type="button"
                             aria-pressed={isSelected}
-                            aria-label={`${humanize(encoder.sensor.name)}, ${layer.label}, ${directionLabel[direction]}: ${phrase(description) || 'Nothing'}, held ${binding.tapMs} ms${dead ? ', too short to do anything' : ''}`}
+                            aria-label={`${humanize(encoder.sensor.name)}, ${layer.label}, ${directionLabel[direction]}: ${phrase(description)}, held ${binding.tapMs} ms${dead ? ', too short to do anything' : ''}`}
                             onClick={() => select(target)}
                             className={`cell block truncate ${isSelected ? 'on' : ''}`}
                           >
@@ -164,7 +164,7 @@ export function EncodersTab({ keyboard, store, busy }: Props) {
       {selection && draft && current ? (
         <Inspector
           label="Encoder binding"
-          title={phrase(describeBinding(current, context)) || 'Nothing'}
+          title={phrase(describeBinding(current, context))}
           subtitle={`${humanize(sensorName(selection.sensorIndex))} · ${layers.find((layer) => layer.id === selection.layer)?.label ?? ''} · ${directionLabel[selection.direction]}${same(draft, current) ? '' : ' · not written yet'}`}
           footer={
             <>
