@@ -3,6 +3,7 @@ import type { DeviceSession } from '../device/session'
 import { type Processor, type ProcessorSetting, type ProcessorSettings, RIP_IDENTIFIER, RipApi } from '../subsystems/rip'
 import { NumberField } from './BindingEditor'
 import { layerLabels } from './context'
+import { labelClass, Toggle } from './fields'
 import { useDeviceData } from './use-device-data'
 
 interface Props {
@@ -20,30 +21,13 @@ const api = (session: DeviceSession) => {
 
 const loadProcessors = (session: DeviceSession) => api(session).listProcessors()
 
-const labelClass = 'text-[11px] font-semibold uppercase tracking-wide text-fg-subtle'
-
-function Toggle(props: { label: string; checked: boolean; disabled: boolean; onChange(checked: boolean): void }) {
-  return (
-    <label className="flex items-center gap-2 text-sm">
-      <input
-        type="checkbox"
-        checked={props.checked}
-        disabled={props.disabled}
-        onChange={(event) => props.onChange(event.target.checked)}
-        className="size-4 accent-accent"
-      />
-      {props.label}
-    </label>
-  )
-}
-
 const ratio = (processor: Processor) => {
   const value = processor.scaleMultiplier / processor.scaleDivisor
   return `×${Number.isInteger(value) ? value : value.toFixed(3).replace(/0+$/, '')}`
 }
 
 export function TrackballTab({ keyboard, store, busy, revision }: Props) {
-  const { data: processors, reload } = useDeviceData(store, revision, loadProcessors)
+  const { data: processors, refresh } = useDeviceData(store, revision, loadProcessors)
   const layers = layerLabels(keyboard)
 
   if (!processors) return <p className="p-6 text-sm text-fg-muted">Reading trackball settings…</p>
@@ -51,20 +35,26 @@ export function TrackballTab({ keyboard, store, busy, revision }: Props) {
     return <p className="p-6 text-sm text-fg-muted">This firmware declares no runtime input processors.</p>
   }
 
-  const change = async <K extends ProcessorSetting>(id: number, setting: K, value: ProcessorSettings[K]) => {
-    await store.use(async (session) => {
-      await api(session).set(id, setting, value)
-      store.markPending(RIP_IDENTIFIER, {
-        save: (current) => api(current).saveAll(),
-        discard: (current) => api(current).discardAll(),
-      })
+  const change = <K extends ProcessorSetting>(id: number, setting: K, value: ProcessorSettings[K]) =>
+    store.use(async (session) => {
+      try {
+        await api(session).set(id, setting, value)
+        store.markPending(RIP_IDENTIFIER, {
+          save: (current) => api(current).saveAll(),
+          discard: (current) => api(current).discardAll(),
+        })
+      } finally {
+        await refresh(session)
+      }
     })
-    await reload()
-  }
-  const reset = async (id: number) => {
-    await store.use((session) => api(session).reset(id))
-    await reload()
-  }
+  const reset = (id: number) =>
+    store.use(async (session) => {
+      try {
+        await api(session).reset(id)
+      } finally {
+        await refresh(session)
+      }
+    })
 
   return (
     <div className="flex min-h-0 flex-1 flex-wrap content-start gap-4 overflow-auto p-6">
