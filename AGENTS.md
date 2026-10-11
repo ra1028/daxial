@@ -50,6 +50,11 @@ Run all three; each sees something the others cannot.
    - `pnpm bridge` + `pnpm dev`, open `/dev.html`, "Connect through the dev
      bridge" (real hardware). The bridge takes one client and holds the serial
      port while that client is connected.
+   - The real Web Serial path, on macOS: drive a real Chrome (for example
+     `agent-browser --auto-connect`), click "Connect over USB", then run
+     `osascript dev/pick-serial-port.applescript <port name part>` to choose
+     the port in the browser's own dialog. This is the only check that covers
+     `src/transport/web-serial.ts`, including disconnect and reconnect.
 
 When a change alters what the fake keyboard must do, change
 `test/keyboard-scenarios.ts` first and make both the fake and the hardware run
