@@ -6,6 +6,9 @@ interface Props {
   layer: Layer
   context: DescribeContext
   selected: number | null
+  /** Keys shown pressed together, for a screen that picks a set of keys rather than one. */
+  marked?: readonly number[]
+  disabled?: boolean
   onSelect(keyPosition: number): void
 }
 
@@ -24,7 +27,7 @@ const toneClass = {
 
 const sizeClass = (text: string) => (text.length <= 2 ? 'text-base' : text.length <= 5 ? 'text-xs' : 'text-[10px]')
 
-export function KeyboardView({ keys, layer, context, selected, onSelect }: Props) {
+export function KeyboardView({ keys, layer, context, selected, marked, disabled, onSelect }: Props) {
   const width = Math.max(0, ...keys.map((key) => key.x + key.width)) * UNIT
   const height = Math.max(0, ...keys.map((key) => key.y + key.height)) * UNIT
 
@@ -33,7 +36,7 @@ export function KeyboardView({ keys, layer, context, selected, onSelect }: Props
       {keys.map((key, position) => {
         const binding = layer.bindings[position]
         const description = binding ? describeBinding(binding, context) : { primary: '?', tone: 'unknown' as const }
-        const isSelected = position === selected
+        const isSelected = position === selected || (marked?.includes(position) ?? false)
         const legend = [description.primary, description.secondary].filter(Boolean).join(', ') || 'no action'
         return (
           <button
@@ -41,6 +44,7 @@ export function KeyboardView({ keys, layer, context, selected, onSelect }: Props
             type="button"
             aria-pressed={isSelected}
             aria-label={`Key ${position}: ${legend}`}
+            disabled={disabled}
             onClick={() => onSelect(position)}
             className={`absolute flex flex-col items-center justify-center overflow-hidden rounded-lg border font-mono leading-tight shadow-key transition-colors hover:border-border-strong ${
               toneClass[description.tone]
