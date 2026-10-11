@@ -13,7 +13,8 @@
     "test:device": "vitest run --config vitest.device.config.ts",
     "snapshot": "tsx dev/snapshot.ts",
     "preview": "vite preview",
-    "prepare": "buf generate"
+    "prepare": "buf generate",
+    "bridge": "tsx dev/bridge.ts"
   },
   "dependencies": {
     "@bufbuild/protobuf": "^2.16.0",
@@ -23,13 +24,16 @@
   "devDependencies": {
     "@bufbuild/buf": "^1.73.0",
     "@bufbuild/protoc-gen-es": "^2.16.0",
+    "@tailwindcss/vite": "^4.3.3",
     "@types/node": "^24.13.3",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.7",
+    "@types/w3c-web-serial": "^1.0.8",
     "@types/ws": "^8.18.2",
     "@vitejs/plugin-react": "^6.1.1",
     "oxlint": "^1.81.0",
     "serialport": "^13.0.0",
+    "tailwindcss": "^4.3.3",
     "tsx": "^4.23.15",
     "typescript": "~6.0.2",
     "vite": "^8.3.0",

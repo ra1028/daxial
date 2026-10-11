@@ -15,7 +15,8 @@ connected keyboard and applies changes live, without a firmware rebuild.
 
 | Command | What it does |
 |---|---|
-| `pnpm dev` | Start the app |
+| `pnpm dev` | Start the app (`/`), plus `/dev.html` with the hardware bridge connector |
+| `pnpm bridge` | Relay the keyboard's serial port to `ws://127.0.0.1:8787` so a headless browser can drive real hardware |
 | `pnpm test` | Unit tests, including the app's keyboard contract against the fake keyboard |
 | `pnpm test:device` | The same contract against the keyboard on USB (read and RAM-only steps) |
 | `DAXIAL_FLASH_WRITES=1 pnpm test:device` | Also the steps that write to flash; each restores what it changed |
@@ -34,6 +35,9 @@ port is present.
 | `src/rpc/` | Framing, the request/response client, typed Studio calls |
 | `src/subsystems/` | Clients for custom Studio subsystems, one per identifier |
 | `src/device/` | A connected keyboard: session, loaded model, JSON snapshot |
-| `src/transport/` | Byte pipes the app can ship with |
+| `src/transport/` | Byte pipes the app can ship with: Web Serial and the in-browser fake keyboard |
+| `src/keys/`, `src/keymap/` | Keycode table, behavior parameter rules, key legends |
+| `src/app/` | `KeyboardStore`: the connection and everything the screens show |
+| `src/ui/` | React screens |
 | `dev/` | Node-only tooling; nothing under `src/` imports it |
 | `test/keyboard-scenarios.ts` | The contract run against both the fake keyboard and hardware |

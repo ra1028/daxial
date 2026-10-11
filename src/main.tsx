@@ -1,4 +1,4 @@
-import { StrictMode } from 'react'
-import { createRoot } from 'react-dom/client'
+import { defaultConnectors } from './app/connectors'
+import { mount } from './app/mount'
 
-createRoot(document.getElementById('root')!).render(<StrictMode>daxial</StrictMode>)
+mount(defaultConnectors())

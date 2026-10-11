@@ -1,0 +1,101 @@
+import { describe, expect, it } from 'vitest'
+import snapshot from '../../fixtures/dax6.snapshot.json' with { type: 'json' }
+import { type DeviceSnapshot, fromSnapshot } from '../device/snapshot'
+import { createFakeKeyboard } from '../transport/fake-keyboard'
+import { KeyboardStore } from './keyboard-store'
+
+const seed = () => fromSnapshot(snapshot as DeviceSnapshot)
+
+async function connected() {
+  const transport = createFakeKeyboard(seed())
+  const store = new KeyboardStore()
+  await store.connect(async () => transport)
+  const keyboard = () => store.getState().keyboard!
+  const transparent = keyboard().behaviors.find((behavior) => behavior.displayName === 'Transparent')!
+  return { store, transport, keyboard, replacement: { behaviorId: transparent.id, param1: 0, param2: 0 } }
+}
+
+const bindingAt = (keyboard: ReturnType<KeyboardStore['getState']>['keyboard'], layerId: number, position: number) => {
+  const { behaviorId, param1, param2 } = keyboard!.keymap.layers.find((layer) => layer.id === layerId)!.bindings[position]
+  return { behaviorId, param1, param2 }
+}
+
+describe('KeyboardStore', () => {
+  it('loads the keyboard on connect and notifies subscribers of each phase', async () => {
+    const store = new KeyboardStore()
+    const phases: string[] = []
+    store.subscribe(() => phases.push(store.getState().phase))
+    await store.connect(async () => createFakeKeyboard(seed()))
+    expect(phases).toEqual(['connecting', 'connected'])
+    expect(store.getState().keyboard).toMatchObject({ identity: { name: 'dax6' }, unsaved: false })
+    expect(store.getState().keyboard!.encoders).toHaveLength(2)
+  })
+
+  it('returns to disconnected with the reason when the transport cannot be opened', async () => {
+    const store = new KeyboardStore()
+    await store.connect(async () => {
+      throw new Error('No port selected')
+    })
+    expect(store.getState()).toMatchObject({ phase: 'disconnected', keyboard: null, error: 'No port selected' })
+  })
+
+  it('shows a key edit and flags it unsaved until it is saved', async () => {
+    const { store, keyboard, replacement } = await connected()
+    const layerId = keyboard().keymap.layers[0].id
+    await store.setKeyBinding(layerId, 3, replacement)
+    expect(bindingAt(keyboard(), layerId, 3)).toEqual(replacement)
+    expect(keyboard().unsaved).toBe(true)
+
+    await store.saveChanges()
+    expect(keyboard().unsaved).toBe(false)
+    expect(bindingAt(keyboard(), layerId, 3)).toEqual(replacement)
+  })
+
+  it('restores the keymap the keyboard holds on discard', async () => {
+    const { store, keyboard, replacement } = await connected()
+    const layerId = keyboard().keymap.layers[0].id
+    const original = bindingAt(keyboard(), layerId, 3)
+    await store.setKeyBinding(layerId, 3, replacement)
+    await store.discardChanges()
+    expect(bindingAt(keyboard(), layerId, 3)).toEqual(original)
+    expect(keyboard().unsaved).toBe(false)
+  })
+
+  it('reports a refused edit and keeps showing what the keyboard has', async () => {
+    const { store, keyboard } = await connected()
+    const layerId = keyboard().keymap.layers[0].id
+    const original = bindingAt(keyboard(), layerId, 3)
+    await store.setKeyBinding(layerId, 3, { behaviorId: 9999, param1: 0, param2: 0 })
+    expect(store.getState().error).toContain('INVALID_BEHAVIOR')
+    expect(bindingAt(keyboard(), layerId, 3)).toEqual(original)
+    expect(store.getState().busy).toBe(false)
+
+    store.dismissError()
+    expect(store.getState().error).toBeNull()
+  })
+
+  it('rereads an encoder after writing one of its bindings', async () => {
+    const { store, keyboard } = await connected()
+    const [encoder] = keyboard().encoders!
+    const { layer, cwBinding, ccwBinding } = encoder.layers[2]
+    const binding = { behaviorId: cwBinding!.behaviorId, param1: cwBinding!.param1 + 1, param2: 0, tapMs: 30 }
+    await store.setEncoderBinding({ sensorIndex: encoder.sensor.index, layer, direction: 'cw', binding })
+    const after = keyboard().encoders![0].layers[2]
+    expect(after.cwBinding).toMatchObject(binding)
+    expect(after.ccwBinding).toEqual(ccwBinding)
+    expect(keyboard().unsaved).toBe(false)
+  })
+
+  it('drops the keyboard and says so when the connection ends on its own', async () => {
+    const { store, transport } = await connected()
+    await transport.close()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(store.getState()).toMatchObject({ phase: 'disconnected', keyboard: null, error: 'The keyboard disconnected.' })
+  })
+
+  it('clears everything on a requested disconnect', async () => {
+    const { store } = await connected()
+    await store.disconnect()
+    expect(store.getState()).toEqual({ phase: 'disconnected', keyboard: null, busy: false, error: null })
+  })
+})

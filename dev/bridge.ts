@@ -1,0 +1,42 @@
+import { WebSocketServer } from 'ws'
+import { findStudioPort, openSerialTransport } from './serial-transport.ts'
+
+// Relays raw bytes between one browser tab and the keyboard's serial port, so
+// a headless browser can drive real hardware without the Web Serial chooser.
+// Framing stays in the browser; the bridge never interprets the stream.
+const PORT = Number(process.env.DAXIAL_BRIDGE_PORT ?? 8787)
+
+const server = new WebSocketServer({ host: '127.0.0.1', port: PORT })
+let occupied = false
+
+server.on('connection', async (socket) => {
+  // The keyboard answers one request stream; a second client would interleave with the first.
+  if (occupied) return socket.close(1013, 'The bridge already has a client')
+  occupied = true
+  // The browser sends its first request the moment the socket opens, before the serial port is ready.
+  const opening = findStudioPort().then(openSerialTransport)
+  const writer = opening.then((transport) => transport.writable.getWriter())
+  socket.on('message', (data) => {
+    writer.then((ready) => ready.write(new Uint8Array(data as Buffer))).catch(() => socket.close())
+  })
+  socket.on('close', () => {
+    occupied = false
+    console.log('client disconnected')
+    opening.then((transport) => transport.close()).catch(() => undefined)
+  })
+  try {
+    const transport = await opening
+    console.log(`client connected, relaying ${transport.label}`)
+    const reader = transport.readable.getReader()
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      socket.send(value)
+    }
+    socket.close(1000, 'The serial port closed')
+  } catch (error) {
+    socket.close(1011, error instanceof Error ? error.message.slice(0, 120) : 'bridge error')
+  }
+})
+
+console.log(`daxial bridge listening on ws://127.0.0.1:${PORT}`)

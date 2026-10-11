@@ -1,0 +1,59 @@
+# daxial development guide
+
+One web app that edits dax-series ZMK keyboards live over ZMK Studio RPC. The
+pilot keyboard is dax6 (`wadackel/zmk-config-dax6`).
+
+## Rules that are easy to break
+
+- **The keyboard is the source of truth.** `KeyboardStore` shows only what the
+  keyboard confirmed. Do not keep a second copy of "unsaved" state in the app;
+  ask the firmware (`check_unsaved_changes`) or use its notification.
+- **Keymap edits are RAM until saved; encoder bindings hit flash on write.**
+  The two must stay visibly different in the UI (immediate apply + Save/Discard
+  versus a draft with an explicit "Write to keyboard").
+- **No per-keyboard branches in `src/`.** Name, serial, layout, behaviors and
+  custom subsystems all come from the connected keyboard. A custom subsystem
+  is addressed by identifier; its index differs per build and is resolved in
+  `DeviceSession`.
+- **Nothing under `src/` imports `dev/`.** `dev.html` is the only entry that
+  adds the hardware bridge, and it is not a build entry.
+- **Do not copy code from `cormoran/dya-studio`** (AGPL-3.0). Its protocol
+  libraries and the `.proto` files are MIT; the app is not.
+- `key_position` is narrowed to `uint8` by the firmware before its bounds
+  check, so a position of 256 + n edits key n. `StudioApi.setLayerBinding`
+  rejects such values; keep that guard.
+- ZMK publishes no metadata for parameterless behaviors (`&trans`, `&none`,
+  ...) nor for pointer behaviors (`&mmv`, `&msc`). `src/keymap/params.ts` and
+  `two-axis.ts` recognize them by the names ZMK gives them.
+
+## Verifying a change
+
+Run all three; each sees something the others cannot.
+
+1. `pnpm typecheck && pnpm lint && pnpm test` — logic, and the keyboard
+   contract (`test/keyboard-scenarios.ts`) against the fake keyboard.
+2. `pnpm test:device` — the same contract against the keyboard on USB. Add
+   `DAXIAL_FLASH_WRITES=1` for the steps that write flash. The serial port
+   must be free (no browser tab connected, bridge not in use).
+3. The UI in a browser. Headless browsers cannot pass the Web Serial chooser,
+   so use one of:
+   - `pnpm dev`, open `/`, "Open the demo keyboard" (fake keyboard).
+   - `pnpm bridge` + `pnpm dev`, open `/dev.html`, "Connect through the dev
+     bridge" (real hardware). The bridge takes one client and holds the serial
+     port while that client is connected.
+
+When a change alters what the fake keyboard must do, change
+`test/keyboard-scenarios.ts` first and make both the fake and the hardware run
+pass; a fake that drifts from the firmware hides bugs.
+
+After editing the dax6 keymap or firmware, refresh the seed:
+`pnpm snapshot fixtures/dax6.snapshot.json`.
+
+## Vendored and generated files
+
+| Path | Source | Update with |
+|---|---|---|
+| `proto/` | See `proto/README.md` for upstream commits | Copy from the firmware workspace, update the table |
+| `src/gen/` | `proto/` | `pnpm generate` (not committed) |
+| `src/keys/keycodes.gen.json` | ZMK `keys.h`, evaluated by the C compiler | `pnpm exec tsx dev/generate-keycodes.ts <zmk checkout> src/keys/keycodes.gen.json` |
+| `fixtures/*.snapshot.json` | A connected keyboard | `pnpm snapshot <file>` |

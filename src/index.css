@@ -1,0 +1,78 @@
+@import url('https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+@import 'tailwindcss';
+
+@theme {
+  --color-surface-0: #ffffff;
+  --color-surface-1: #fcfcfb;
+  --color-surface-2: #fafaf9;
+  --color-surface-3: #f6f6f4;
+  --color-surface-4: #eceae5;
+
+  --color-fg: #16181d;
+  --color-fg-muted: #5c6069;
+  --color-fg-subtle: #6a707a;
+  --color-fg-subtler: #b6bac2;
+
+  --color-border-subtle: rgb(22 24 29 / 0.07);
+  --color-border: rgb(22 24 29 / 0.14);
+  --color-border-strong: rgb(22 24 29 / 0.28);
+
+  --color-accent: #4f5b6b;
+  --color-accent-hover: #3f4a58;
+  --color-accent-soft: rgb(79 91 107 / 0.09);
+  --color-accent-ring: rgb(79 91 107 / 0.18);
+
+  --color-ink: #16181d;
+  --color-ink-soft: rgb(22 24 29 / 0.055);
+
+  --color-success: #1f9254;
+  --color-warning: #b07d1c;
+  --color-warning-soft: rgb(176 125 28 / 0.1);
+  --color-danger: #e0524d;
+  --color-danger-soft: rgb(224 82 77 / 0.09);
+
+  --color-keycap-idle: #ffffff;
+  --color-keycap-mod: #f3f3f0;
+  --color-keycap-trans: #fafafa;
+  --color-keycap-trans-fg: #bcc0c8;
+
+  --radius-sm: 3px;
+  --radius-md: 5px;
+  --radius-lg: 7px;
+  --radius-xl: 10px;
+
+  --shadow-key: 0 1px 2px rgb(22 24 29 / 0.05);
+  --shadow-panel: 0 4px 12px rgb(22 24 29 / 0.08);
+
+  --font-sans:
+    'Instrument Sans', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', 'Noto Sans JP',
+    'Hiragino Kaku Gothic ProN', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+@layer base {
+  :root {
+    color-scheme: light;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background: var(--color-surface-3);
+    color: var(--color-fg);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+}

@@ -1,0 +1,82 @@
+import type { GetBehaviorDetailsResponse } from '../gen/behaviors_pb.js'
+import { keycodeLabel } from '../keys/keycodes'
+import { accepts, type BindingValue, type ParamDescriptor, type ParamEditor, paramEditors } from './params'
+import { decodeTwoAxis, isTwoAxisBehavior } from './two-axis'
+
+export interface DescribeContext {
+  behaviors: Map<number, GetBehaviorDetailsResponse>
+  /** Layer ids in display order, with the names to show. */
+  layers: { id: number; label: string }[]
+}
+
+export type BindingTone = 'key' | 'layer' | 'action' | 'transparent' | 'none' | 'unknown'
+
+export interface BindingDescription {
+  /** The legend on the key. */
+  primary: string
+  /** A smaller second line: the hold half of a hold-tap, or the behavior name. */
+  secondary?: string
+  tone: BindingTone
+}
+
+const SHORT_NAMES: Record<string, string> = {
+  'Momentary Layer': 'MO',
+  'Toggle Layer': 'TG',
+  'To Layer': 'TO',
+  'Sticky Layer': 'SL',
+  'Sticky Key': 'SK',
+  'Key Toggle': 'KT',
+  'Mouse Key Press': 'Click',
+  Bluetooth: 'BT',
+  'Output Selection': 'Out',
+  'External Power': 'Ext Pwr',
+  Bootloader: 'Boot',
+}
+
+function formatParam(editor: ParamEditor, value: number, context: DescribeContext): string | null {
+  if (editor.kind === 'none') return null
+  if (editor.kind === 'raw') return value === 0 ? null : String(value)
+  const params = { layerIds: context.layers.map((layer) => layer.id) }
+  const match: ParamDescriptor | undefined = editor.descriptors.find((descriptor) => accepts(descriptor, value, params))
+  switch (match?.valueType.case) {
+    case 'constant':
+      return match.name
+    case 'hidUsage':
+      return keycodeLabel(value)
+    case 'layerId':
+      return context.layers.find((layer) => layer.id === value)?.label ?? `Layer ${value}`
+    default:
+      return String(value)
+  }
+}
+
+const arrow = ({ x, y }: { x: number; y: number }) => {
+  const parts = [x > 0 && `→${x}`, x < 0 && `←${-x}`, y > 0 && `↑${y}`, y < 0 && `↓${-y}`].filter(Boolean)
+  return parts.join(' ') || '0'
+}
+
+export function describeBinding(binding: BindingValue, context: DescribeContext): BindingDescription {
+  const behavior = context.behaviors.get(binding.behaviorId)
+  if (!behavior) return { primary: `#${binding.behaviorId}`, tone: 'unknown' }
+
+  const name = behavior.displayName
+  if (name === 'Transparent') return { primary: '▽', tone: 'transparent' }
+  if (name === 'None') return { primary: '', tone: 'none' }
+  if (isTwoAxisBehavior(name)) {
+    return { primary: arrow(decodeTwoAxis(binding.param1)), secondary: name === 'mouse_scroll' ? 'Scroll' : 'Move', tone: 'action' }
+  }
+
+  const editors = paramEditors(behavior, binding, { layerIds: context.layers.map((layer) => layer.id) })
+  const first = formatParam(editors.param1, binding.param1, context)
+  const second = formatParam(editors.param2, binding.param2, context)
+  const usesLayer =
+    editors.param1.kind === 'described' && editors.param1.descriptors.some((d) => d.valueType.case === 'layerId')
+
+  if (name === 'Key Press') return { primary: first ?? '?', tone: 'key' }
+  if (first !== null && second !== null) {
+    return { primary: second, secondary: first, tone: usesLayer ? 'layer' : 'key' }
+  }
+  const short = SHORT_NAMES[name] ?? name
+  if (first !== null) return { primary: first, secondary: short, tone: usesLayer ? 'layer' : 'action' }
+  return { primary: short, tone: 'action' }
+}

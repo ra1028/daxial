@@ -17,7 +17,11 @@ export type ResponseBody = Exclude<RequestResponse['subsystem'], { case: undefin
 export class MetaError extends Error {
   readonly condition: ErrorConditions
   constructor(condition: ErrorConditions) {
-    super(`Studio RPC error: ${ErrorConditions[condition] ?? condition}`)
+    super(
+      condition === ErrorConditions.UNLOCK_REQUIRED
+        ? 'The keyboard is locked. Press its Studio Unlock key, then try again.'
+        : `The keyboard refused the request: ${ErrorConditions[condition] ?? condition}`,
+    )
     this.name = 'MetaError'
     this.condition = condition
   }
