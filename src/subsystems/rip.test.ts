@@ -5,12 +5,21 @@ import { createFakeRip } from './rip-fake'
 
 function connect() {
   const fake = createFakeRip()
-  const notifications: Uint8Array[] = []
+  const listeners = new Set<(payload: Uint8Array) => void>()
+  let notified = 0
   const channel: SubsystemChannel = {
-    call: async (payload) => fake.handle(payload, (notification) => notifications.push(notification)),
-    onNotification: () => () => undefined,
+    // Notifications reach the client after the response, as they do over the wire.
+    call: async (payload) =>
+      fake.handle(payload, (notification) => {
+        notified++
+        queueMicrotask(() => listeners.forEach((listener) => listener(notification)))
+      }),
+    onNotification: (listener) => {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
   }
-  return { api: new RipApi(channel), notifications }
+  return { api: new RipApi(channel), notified: () => notified, listening: () => listeners.size }
 }
 
 describe('RipApi against the fake', () => {
@@ -26,11 +35,12 @@ describe('RipApi against the fake', () => {
   })
 
   it('applies a setting at once and reverts it on discard', async () => {
-    const { api, notifications } = connect()
+    const { api, notified, listening } = connect()
     await api.set(0, 'scaleMultiplier', 3)
     await api.set(0, 'yInvert', true)
+    expect(notified()).toBe(2)
     expect(await api.getProcessor(0)).toMatchObject({ scaleMultiplier: 3, yInvert: true })
-    expect(notifications).toHaveLength(2)
+    expect(listening()).toBe(0)
 
     await api.discardAll()
     expect(await api.getProcessor(0)).toMatchObject({ scaleMultiplier: 1, yInvert: false })
@@ -46,6 +56,14 @@ describe('RipApi against the fake', () => {
 
     await api.reset(1)
     expect(await api.getProcessor(1)).toMatchObject({ scaleDivisor: 64 })
+  })
+
+  it('reads the swap and scroll flags, which the get request does not carry', async () => {
+    const { api } = connect()
+    await api.set(1, 'xyToScrollEnabled', true)
+    const [pointer, scroll] = await api.listProcessors()
+    expect(pointer.xySwapEnabled).toBe(true)
+    expect(scroll.xyToScrollEnabled).toBe(true)
   })
 
   it('reports a refused value and an unknown processor', async () => {

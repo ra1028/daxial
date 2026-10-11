@@ -2451,6 +2451,24 @@
  },
  "behaviors": [
   {
+   "id": 7,
+   "displayName": "Key Press",
+   "metadata": [
+    {
+     "param1": [
+      {
+       "name": "Key",
+       "hidUsage": {
+        "keyboardMax": 255,
+        "consumerMax": 4095
+       }
+      }
+     ],
+     "param2": []
+    }
+   ]
+  },
+  {
    "id": 1,
    "displayName": "Mouse Key Press",
    "metadata": [
@@ -2502,24 +2520,6 @@
    "metadata": []
   },
   {
-   "id": 7,
-   "displayName": "Key Press",
-   "metadata": [
-    {
-     "param1": [
-      {
-       "name": "Key",
-       "hidUsage": {
-        "keyboardMax": 255,
-        "consumerMax": 4095
-       }
-      }
-     ],
-     "param2": []
-    }
-   ]
-  },
-  {
    "id": 8,
    "displayName": "Grave/Escape",
    "metadata": []
@@ -2564,6 +2564,10 @@
       {
        "name": "BLE Output",
        "constant": 2
+      },
+      {
+       "name": "No Output",
+       "constant": 3
       }
      ],
      "param2": []
@@ -2649,64 +2653,8 @@
    ]
   },
   {
-   "id": 17,
-   "displayName": "Toggle Layer",
-   "metadata": [
-    {
-     "param1": [
-      {
-       "name": "Layer",
-       "layerId": {}
-      }
-     ],
-     "param2": []
-    }
-   ]
-  },
-  {
-   "id": 28,
-   "displayName": "Mod-Tap",
-   "metadata": [
-    {
-     "param1": [
-      {
-       "name": "Key",
-       "hidUsage": {
-        "keyboardMax": 255,
-        "consumerMax": 4095
-       }
-      }
-     ],
-     "param2": [
-      {
-       "name": "Key",
-       "hidUsage": {
-        "keyboardMax": 255,
-        "consumerMax": 4095
-       }
-      }
-     ]
-    }
-   ]
-  },
-  {
-   "id": 3,
-   "displayName": "mouse_scroll",
-   "metadata": []
-  },
-  {
-   "id": 30,
-   "displayName": "rsr_scroll",
-   "metadata": []
-  },
-  {
-   "id": 31,
-   "displayName": "rsr_scroll_rev",
-   "metadata": []
-  },
-  {
-   "id": 22,
-   "displayName": "Transparent",
+   "id": 24,
+   "displayName": "mouse_gesture",
    "metadata": []
   },
   {
@@ -2763,31 +2711,19 @@
    "metadata": []
   },
   {
-   "id": 32,
-   "displayName": "rsr_bri",
-   "metadata": []
-  },
-  {
-   "id": 33,
-   "displayName": "rsr_vol",
-   "metadata": []
-  },
-  {
-   "id": 24,
-   "displayName": "mouse_gesture",
-   "metadata": []
-  },
-  {
-   "id": 34,
-   "displayName": "rsr_hscroll",
-   "metadata": []
-  },
-  {
-   "id": 25,
-   "displayName": "esc_lang2",
+   "id": 35,
+   "displayName": "Runtime Macro",
    "metadata": [
     {
-     "param1": [],
+     "param1": [
+      {
+       "name": "Macro",
+       "range": {
+        "min": 0,
+        "max": 7
+       }
+      }
+     ],
      "param2": []
     }
    ]
@@ -2803,7 +2739,15 @@
        "layerId": {}
       }
      ],
-     "param2": []
+     "param2": [
+      {
+       "name": "Macro",
+       "range": {
+        "min": 0,
+        "max": 7
+       }
+      }
+     ]
     }
    ]
   },
@@ -2829,6 +2773,82 @@
      ]
     }
    ]
+  },
+  {
+   "id": 28,
+   "displayName": "Mod-Tap",
+   "metadata": [
+    {
+     "param1": [
+      {
+       "name": "Key",
+       "hidUsage": {
+        "keyboardMax": 255,
+        "consumerMax": 4095
+       }
+      }
+     ],
+     "param2": [
+      {
+       "name": "Key",
+       "hidUsage": {
+        "keyboardMax": 255,
+        "consumerMax": 4095
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 32,
+   "displayName": "rsr_bri",
+   "metadata": []
+  },
+  {
+   "id": 3,
+   "displayName": "mouse_scroll",
+   "metadata": []
+  },
+  {
+   "id": 34,
+   "displayName": "rsr_hscroll",
+   "metadata": []
+  },
+  {
+   "id": 30,
+   "displayName": "rsr_scroll",
+   "metadata": []
+  },
+  {
+   "id": 31,
+   "displayName": "rsr_scroll_rev",
+   "metadata": []
+  },
+  {
+   "id": 33,
+   "displayName": "rsr_vol",
+   "metadata": []
+  },
+  {
+   "id": 17,
+   "displayName": "Toggle Layer",
+   "metadata": [
+    {
+     "param1": [
+      {
+       "name": "Layer",
+       "layerId": {}
+      }
+     ],
+     "param2": []
+    }
+   ]
+  },
+  {
+   "id": 22,
+   "displayName": "Transparent",
+   "metadata": []
   }
  ],
  "encoders": [

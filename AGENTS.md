@@ -66,3 +66,15 @@ After editing the dax6 keymap or firmware, refresh the seed:
 | `src/gen/` | `proto/` | `pnpm generate` (not committed) |
 | `src/keys/keycodes.gen.json` | ZMK `keys.h`, evaluated by the C compiler | `pnpm exec tsx dev/generate-keycodes.ts <zmk checkout> src/keys/keycodes.gen.json` |
 | `fixtures/*.snapshot.json` | A connected keyboard | `pnpm snapshot <file>` |
+
+## Firmware behavior the code works around
+
+Found on hardware; each has a guard or a test, so check here before "simplifying" one away.
+
+- The runtime input processor's get request leaves out `xy_swap_enabled` and
+  `xy_to_scroll_enabled`. `RipApi.listProcessors` reads processors from the list
+  notifications instead, and the fake reproduces the omission.
+- A renamed layer is not counted as unsaved and is not undone by discard; an over-long name gets
+  no answer at all (`StudioApi.setLayerName`, `KeyboardStore`).
+- With both halves on USB there are two `usbmodem` ports; only the central answers Studio RPC.
+  Set `DAXIAL_PORT` for the device tools.

@@ -59,6 +59,9 @@ const SETTERS: { [K in ProcessorSetting]: (id: number, value: ProcessorSettings[
 /** No keyboard has this many; the bound only stops a firmware that never reports "not found". */
 const MAX_PROCESSORS = 32
 
+/** The firmware paces list notifications from a low-priority queue; this is generous for a handful. */
+const LIST_TIMEOUT_MS = 3000
+
 export class RipApi {
   private readonly channel: SubsystemChannel
   constructor(channel: SubsystemChannel) {
@@ -66,22 +69,46 @@ export class RipApi {
   }
 
   /**
-   * The firmware's own list request answers with nothing and trickles the processors out as
-   * notifications. Asking for each id until one is missing gives the same set in one pass.
+   * The list request answers with nothing and sends each processor as a notification. That is the
+   * only complete source: the get request leaves out `xy_swap_enabled` and `xy_to_scroll_enabled`.
+   * Get is still used first, to learn how many notifications to wait for.
    */
   async listProcessors(): Promise<Processor[]> {
-    const processors: Processor[] = []
-    for (let id = 0; id < MAX_PROCESSORS; id++) {
-      const processor = await this.getProcessor(id)
-      if (!processor) break
-      processors.push(processor)
+    const count = await this.countProcessors()
+    if (count === 0) return []
+
+    const received = new Map<number, Processor>()
+    let complete!: () => void
+    const all = new Promise<void>((resolve) => void (complete = resolve))
+    const unsubscribe = this.channel.onNotification((payload) => {
+      const { notificationType } = fromBinary(rip.NotificationSchema, payload)
+      if (notificationType.case !== 'inputProcessorChanged' || !notificationType.value.processor) return
+      received.set(notificationType.value.processor.id, notificationType.value.processor)
+      if (received.size >= count) complete()
+    })
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      await this.call({ case: 'listInputProcessors', value: {} })
+      const timedOut = new Promise<void>((resolve) => void (timer = setTimeout(resolve, LIST_TIMEOUT_MS)))
+      await Promise.race([all, timedOut])
+    } finally {
+      clearTimeout(timer)
+      unsubscribe()
     }
-    return processors
+    if (received.size < count) throw new RipError(`the keyboard listed ${received.size} of ${count} processors`)
+    return [...received.values()].sort((left, right) => left.id - right.id)
   }
 
   async getProcessor(id: number): Promise<Processor | null> {
-    const response = await this.call({ case: 'getInputProcessor', value: { id } }, { missingOk: true })
-    return response?.case === 'getInputProcessor' ? (response.value.processor ?? null) : null
+    return (await this.listProcessors()).find((processor) => processor.id === id) ?? null
+  }
+
+  private async countProcessors(): Promise<number> {
+    for (let id = 0; id < MAX_PROCESSORS; id++) {
+      const response = await this.call({ case: 'getInputProcessor', value: { id } }, { missingOk: true })
+      if (response?.case !== 'getInputProcessor') return id
+    }
+    return MAX_PROCESSORS
   }
 
   async set<K extends ProcessorSetting>(id: number, setting: K, value: ProcessorSettings[K]): Promise<void> {

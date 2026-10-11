@@ -67,8 +67,9 @@ export function createFakeRip(seed: ProcessorInit[] = DAX6_PROCESSORS): FakeSubs
       case 'getInputProcessor': {
         const processor = live[type.value.id]
         if (!processor) return error('Input processor not found')
-        const value = create(rip.GetInputProcessorResponseSchema, { processor: clone(rip.InputProcessorInfoSchema, processor) })
-        return { case: 'getInputProcessor', value }
+        // As on the firmware, get leaves these two out; only the change notification carries them.
+        const partial = { ...clone(rip.InputProcessorInfoSchema, processor), xySwapEnabled: false, xyToScrollEnabled: false }
+        return { case: 'getInputProcessor', value: create(rip.GetInputProcessorResponseSchema, { processor: partial }) }
       }
       case 'setScaleMultiplier':
         if (type.value.value === 0) return error('Invalid scale multiplier')
