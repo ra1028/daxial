@@ -170,10 +170,12 @@ export class RuntimeMacroApi {
   }
 
   /**
-   * Keeps the first `keep` steps and replaces everything after them. Cutting before appending keeps
-   * the macro within its byte budget at every request in between.
+   * Makes `steps` the macro's steps, given that the first `unchanged` of them are already in place.
+   * Cutting before appending keeps the macro within its byte budget at every request in between.
    */
-  async replaceTail(slot: number, keep: number, tail: MacroStepInit[]): Promise<void> {
+  async rewriteSteps(slot: number, steps: MacroStepInit[], unchanged: number): Promise<void> {
+    const keep = Math.min(unchanged, MACRO_LIMITS.steps)
+    const tail = steps.slice(keep)
     tail.forEach(checkStep)
     await this.setStepCount(slot, keep)
     for (const step of tail) await this.appendStep(slot, step)

@@ -103,10 +103,10 @@ describe('RuntimeMacroApi against the fake', () => {
     const slot = await api.createMacro('m')
     for (const step of [tap(KEY_A), delay(1), keys('x'), delay(2)]) await api.appendStep(slot, step)
 
-    await api.replaceTail(slot, 1, [keys('x'), delay(2)])
+    await api.rewriteSteps(slot, [tap(KEY_A), keys('x'), delay(2)], 1)
     expect(await kinds(api, slot)).toEqual(['tap', 'keyTapSequence', 'delay'])
 
-    await api.replaceTail(slot, 0, [delay(2), tap(KEY_A)])
+    await api.rewriteSteps(slot, [delay(2), tap(KEY_A)], 0)
     expect(await kinds(api, slot)).toEqual(['delay', 'tap'])
 
     await api.setStepCount(slot, 3)
