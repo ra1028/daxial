@@ -1,0 +1,131 @@
+import { create } from '@bufbuild/protobuf'
+import * as behaviors from '../gen/behaviors_pb.js'
+import * as core from '../gen/core_pb.js'
+import * as custom from '../gen/custom_pb.js'
+import * as keymap from '../gen/keymap_pb.js'
+import type { RpcClient } from './client'
+
+export class UnexpectedResponseError extends Error {
+  constructor(expected: string, actual: string | undefined) {
+    super(`Expected a ${expected} response, got ${actual ?? 'an empty one'}`)
+    this.name = 'UnexpectedResponseError'
+  }
+}
+
+/** A subsystem answered, and the answer was a refusal. */
+export class StudioRequestError extends Error {
+  readonly code: string
+  constructor(operation: string, code: string) {
+    super(`${operation} failed: ${code}`)
+    this.name = 'StudioRequestError'
+    this.code = code
+  }
+}
+
+type Oneof = { case: string | undefined; value?: unknown }
+
+function pick<T extends Oneof, C extends NonNullable<T['case']>>(oneof: T, kind: C): Extract<T, { case: C }>['value'] {
+  if (oneof.case !== kind) throw new UnexpectedResponseError(kind, oneof.case)
+  return oneof.value as Extract<T, { case: C }>['value']
+}
+
+export type Binding = Pick<keymap.BehaviorBinding, 'behaviorId' | 'param1' | 'param2'>
+
+export interface LayerBindingTarget {
+  layerId: number
+  keyPosition: number
+  binding: Binding
+}
+
+/** Typed calls for the three standard subsystems plus the custom-subsystem envelope. */
+export class StudioApi {
+  private readonly client: RpcClient
+  constructor(client: RpcClient) {
+    this.client = client
+  }
+
+  async getDeviceInfo(): Promise<core.GetDeviceInfoResponse> {
+    return pick(await this.core({ case: 'getDeviceInfo', value: true }), 'getDeviceInfo')
+  }
+
+  async getLockState(): Promise<core.LockState> {
+    return pick(await this.core({ case: 'getLockState', value: true }), 'getLockState')
+  }
+
+  async listBehaviors(): Promise<number[]> {
+    return pick(await this.behaviors({ case: 'listAllBehaviors', value: true }), 'listAllBehaviors').behaviors
+  }
+
+  async getBehaviorDetails(behaviorId: number): Promise<behaviors.GetBehaviorDetailsResponse> {
+    const request = create(behaviors.GetBehaviorDetailsRequestSchema, { behaviorId })
+    return pick(await this.behaviors({ case: 'getBehaviorDetails', value: request }), 'getBehaviorDetails')
+  }
+
+  async getKeymap(): Promise<keymap.Keymap> {
+    return pick(await this.keymap({ case: 'getKeymap', value: true }), 'getKeymap')
+  }
+
+  async getPhysicalLayouts(): Promise<keymap.PhysicalLayouts> {
+    return pick(await this.keymap({ case: 'getPhysicalLayouts', value: true }), 'getPhysicalLayouts')
+  }
+
+  /** Changes RAM only; `saveChanges` persists and `discardChanges` reverts. */
+  async setLayerBinding({ layerId, keyPosition, binding }: LayerBindingTarget): Promise<void> {
+    // The firmware narrows key_position to uint8 before its bounds check, so 256 + n silently edits key n.
+    if (!Number.isInteger(keyPosition) || keyPosition < 0 || keyPosition > 0xff) {
+      throw new StudioRequestError('set_layer_binding', 'INVALID_LOCATION')
+    }
+    const request = create(keymap.SetLayerBindingRequestSchema, { layerId, keyPosition, binding })
+    const result = pick(await this.keymap({ case: 'setLayerBinding', value: request }), 'setLayerBinding')
+    if (result !== keymap.SetLayerBindingResponse.SET_LAYER_BINDING_RESP_OK) {
+      const code = keymap.SetLayerBindingResponse[result].replace('SET_LAYER_BINDING_RESP_', '')
+      throw new StudioRequestError('set_layer_binding', code)
+    }
+  }
+
+  async checkUnsavedChanges(): Promise<boolean> {
+    return pick(await this.keymap({ case: 'checkUnsavedChanges', value: true }), 'checkUnsavedChanges')
+  }
+
+  async saveChanges(): Promise<void> {
+    const { result } = pick(await this.keymap({ case: 'saveChanges', value: true }), 'saveChanges')
+    if (result.case === 'err') {
+      const code = keymap.SaveChangesErrorCode[result.value].replace('SAVE_CHANGES_ERR_', '')
+      throw new StudioRequestError('save_changes', code)
+    }
+  }
+
+  async discardChanges(): Promise<boolean> {
+    return pick(await this.keymap({ case: 'discardChanges', value: true }), 'discardChanges')
+  }
+
+  async listCustomSubsystems(): Promise<custom.CustomSubsystemInfo[]> {
+    const request = create(custom.ListCustomSubsystemRequestSchema)
+    return pick(await this.custom({ case: 'listCustomSubsystems', value: request }), 'listCustomSubsystems').subsystems
+  }
+
+  async callCustom(subsystemIndex: number, payload: Uint8Array): Promise<Uint8Array> {
+    const request = create(custom.CallRequestSchema, { subsystemIndex, payload })
+    return pick(await this.custom({ case: 'call', value: request }), 'call').payload
+  }
+
+  private async core(requestType: core.Request['requestType']) {
+    const response = await this.client.call({ case: 'core', value: create(core.RequestSchema, { requestType }) })
+    return pick(response, 'core').responseType
+  }
+
+  private async behaviors(requestType: behaviors.Request['requestType']) {
+    const value = create(behaviors.RequestSchema, { requestType })
+    return pick(await this.client.call({ case: 'behaviors', value }), 'behaviors').responseType
+  }
+
+  private async keymap(requestType: keymap.Request['requestType']) {
+    const value = create(keymap.RequestSchema, { requestType })
+    return pick(await this.client.call({ case: 'keymap', value }), 'keymap').responseType
+  }
+
+  private async custom(requestType: custom.Request['requestType']) {
+    const value = create(custom.RequestSchema, { requestType })
+    return pick(await this.client.call({ case: 'custom', value }), 'custom').responseType
+  }
+}

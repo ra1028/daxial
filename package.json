@@ -1,0 +1,39 @@
+{
+  "name": "daxial",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "generate": "buf generate",
+    "build": "tsc && vite build",
+    "typecheck": "tsc",
+    "lint": "oxlint",
+    "test": "vitest run",
+    "test:device": "vitest run --config vitest.device.config.ts",
+    "snapshot": "tsx dev/snapshot.ts",
+    "preview": "vite preview",
+    "prepare": "buf generate"
+  },
+  "dependencies": {
+    "@bufbuild/protobuf": "^2.16.0",
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8"
+  },
+  "devDependencies": {
+    "@bufbuild/buf": "^1.73.0",
+    "@bufbuild/protoc-gen-es": "^2.16.0",
+    "@types/node": "^24.13.3",
+    "@types/react": "^19.2.18",
+    "@types/react-dom": "^19.2.7",
+    "@types/ws": "^8.18.2",
+    "@vitejs/plugin-react": "^6.1.1",
+    "oxlint": "^1.81.0",
+    "serialport": "^13.0.0",
+    "tsx": "^4.23.15",
+    "typescript": "~6.0.2",
+    "vite": "^8.3.0",
+    "vitest": "^5.0.3",
+    "ws": "^8.22.0"
+  }
+}
