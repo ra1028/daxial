@@ -76,5 +76,10 @@ Found on hardware; each has a guard or a test, so check here before "simplifying
   notifications instead, and the fake reproduces the omission.
 - A renamed layer is not counted as unsaved and is not undone by discard; an over-long name gets
   no answer at all (`StudioApi.setLayerName`, `KeyboardStore`).
+- The dax gesture module keeps its devicetree defaults out of flash: it writes them into unset
+  slots in memory after boot and again after a discard, from a work item. A read straight after a
+  discard can see the slots empty for a moment (`dev/verify-features.ts` waits).
+- Layer bitmasks in the runtime input processor, the combos and the gesture profiles count layer
+  positions in keymap order, not layer ids.
 - With both halves on USB there are two `usbmodem` ports; only the central answers Studio RPC.
   Set `DAXIAL_PORT` for the device tools.

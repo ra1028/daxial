@@ -199,6 +199,49 @@ describe('App', () => {
     expect(within(screen.getByRole('region', { name: 'scroll' })).getByText(/×0\.031/)).toBeDefined()
   })
 
+  it('shows the gesture sets with their layers and gestures, and reverts a tuning change on discard', async () => {
+    const user = await connect()
+    await user.click(screen.getByRole('tab', { name: 'Gestures' }))
+    const sets = await screen.findByRole('navigation', { name: 'Gesture sets' })
+    expect(within(sets).getAllByRole('button').map((button) => button.textContent)).toEqual(['android', 'browse', 'mac'])
+    expect(screen.getByRole('button', { name: /^Gesture ←: .*AC_BACK/ })).toBeDefined()
+
+    await user.click(within(sets).getByRole('button', { name: 'browse' }))
+    expect(screen.getAllByRole('button', { name: /^Gesture / })).toHaveLength(4)
+    const applies = () => screen.getByRole('group', { name: 'Applies while one of these layers is active' })
+    expect(within(applies()).getByRole('checkbox', { name: 'Layer 8' })).toHaveProperty('checked', false)
+    await user.click(within(sets).getByRole('button', { name: 'mac' }))
+    expect(within(applies()).getByRole('checkbox', { name: 'Layer 8' })).toHaveProperty('checked', true)
+
+    const stroke = screen.getByRole('spinbutton', { name: 'Stroke length' })
+    await user.clear(stroke)
+    await user.type(stroke, '450{Enter}')
+    await screen.findByText('Unsaved changes')
+    await user.click(screen.getByRole('button', { name: 'Discard' }))
+    await screen.findByText('All changes saved')
+    await vi.waitFor(() => expect(screen.getByRole('spinbutton', { name: 'Stroke length' })).toHaveProperty('value', '300'))
+  })
+
+  it('adds a gesture, extends its pattern, and keeps it after saving', async () => {
+    const user = await connect()
+    await user.click(screen.getByRole('tab', { name: 'Gestures' }))
+    await user.click(within(await screen.findByRole('navigation', { name: 'Gesture sets' })).getByRole('button', { name: 'android' }))
+    await user.click(screen.getByRole('button', { name: 'Add gesture' }))
+    const editor = await screen.findByRole('region', { name: 'Gesture' })
+    expect(within(editor).getByRole('heading').textContent).toBe('↑')
+
+    expect(within(editor).getByRole('button', { name: 'Add a stroke up' })).toHaveProperty('disabled', true)
+    await user.click(within(editor).getByRole('button', { name: 'Add a stroke right' }))
+    await screen.findByRole('button', { name: /^Gesture ↑ →: / })
+
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await screen.findByText('All changes saved')
+    expect(screen.getAllByRole('button', { name: /^Gesture / })).toHaveLength(2)
+
+    await user.click(within(screen.getByRole('region', { name: 'Gesture' })).getByRole('button', { name: 'Remove' }))
+    await vi.waitFor(() => expect(screen.getAllByRole('button', { name: /^Gesture / })).toHaveLength(1))
+  })
+
   it('hides a feature screen the firmware has no subsystem for', async () => {
     await connect(fake({ encoders: null }))
     expect(screen.getByRole('tab', { name: 'Trackball' })).toBeDefined()
@@ -207,6 +250,7 @@ describe('App', () => {
     await userEvent.setup().click(screen.getByRole('button', { name: /Fake keyboard/ }))
     await screen.findByRole('heading', { name: 'dax6' })
     expect(screen.queryByRole('tab', { name: 'Trackball' })).toBeNull()
+    expect(screen.queryByRole('tab', { name: 'Gestures' })).toBeNull()
     expect(screen.queryByRole('tab', { name: 'Combos' })).toBeNull()
     expect(screen.queryByRole('tab', { name: 'Macros' })).toBeNull()
   })

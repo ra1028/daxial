@@ -130,8 +130,9 @@ export function TrackballTab({ keyboard, store, busy, revision }: Props) {
             <legend className={labelClass}>Active on layers</legend>
             <p className="text-xs text-fg-subtle">With none checked, the processor runs on every layer.</p>
             <div className="grid grid-cols-2 gap-1">
-              {layers.map((layer) => {
-                const bit = 2 ** layer.id
+              {layers.map((layer, position) => {
+                // Bits are layer positions in keymap order, not layer ids.
+                const bit = 2 ** position
                 const checked = Math.floor(processor.activeLayers / bit) % 2 === 1
                 return (
                   <Toggle

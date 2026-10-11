@@ -1,5 +1,6 @@
 import { DeviceSession } from '../src/device/session.ts'
 import { CUSTOM_SETTINGS_IDENTIFIER, CustomSettingsApi } from '../src/subsystems/custom-settings.ts'
+import { DAX_GESTURE_IDENTIFIER, DaxGestureApi } from '../src/subsystems/dax-gesture.ts'
 import { DAX_TRACKBALL_CPI_KEY, DAX_TRACKBALL_IDENTIFIER } from '../src/subsystems/dax-trackball.ts'
 import { RIP_IDENTIFIER, RipApi } from '../src/subsystems/rip.ts'
 import { RUNTIME_COMBO_IDENTIFIER, RuntimeComboApi } from '../src/subsystems/runtime-combo.ts'
@@ -75,6 +76,33 @@ await section('sensor CPI', async () => {
   await api.discard(owner)
   const reverted = await api.getNumber(owner, DAX_TRACKBALL_CPI_KEY)
   expect(reverted.value === cpi.value, `discard did not revert: ${show(reverted)}`)
+})
+
+await section('gestures', async () => {
+  const owner = session.subsystemIndex(DAX_GESTURE_IDENTIFIER)
+  if (owner === null) throw new Error('no dax_gesture subsystem')
+  const api = new DaxGestureApi(new CustomSettingsApi(channel(CUSTOM_SETTINGS_IDENTIFIER)), owner)
+  const config = await api.load()
+  console.log('     tuning', show(config.tuning))
+  for (const profile of config.profiles) console.log('     profile', show(profile))
+  config.slots.forEach((gesture, index) => gesture && console.log(`     slot ${index}`, show(gesture)))
+  expect(config.profiles.length > 0, 'no profiles')
+  expect(config.slots.some((gesture) => gesture !== null), 'no gestures: the devicetree defaults were not seeded')
+
+  const free = config.slots.findIndex((gesture) => gesture === null)
+  const [first] = config.slots.filter((gesture) => gesture !== null)
+  await api.setTuning('strokeSize', config.tuning.strokeSize + 10)
+  await api.setSlot(free, { ...first, pattern: ['up', 'down', 'up'] })
+  const edited = await api.load()
+  expect(edited.tuning.strokeSize === config.tuning.strokeSize + 10, 'tuning write not read back')
+  expect(edited.slots[free]?.pattern.join() === 'up,down,up', `slot write not read back: ${show(edited.slots[free])}`)
+  await api.discard()
+  // The firmware puts its defaults back into memory from a work item after a discard.
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  const reverted = await api.load()
+  expect(reverted.tuning.strokeSize === config.tuning.strokeSize, 'discard did not revert the tuning')
+  expect(reverted.slots[free] === null, 'discard did not free the slot')
+  expect(show(reverted.slots) === show(config.slots), 'the default gestures did not come back after a discard')
 })
 
 await section('combos', async () => {

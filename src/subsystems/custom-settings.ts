@@ -12,6 +12,8 @@ export class CustomSettingsError extends Error {
   }
 }
 
+export type SettingValue = number | boolean | string | Uint8Array
+
 /** A whole-number setting with the range its owner registered, if any. */
 export interface NumberSetting {
   key: string
@@ -24,9 +26,28 @@ export interface NumberSetting {
 }
 
 type RequestType = NonNullable<MessageInitShape<typeof settings.RequestSchema>['requestType']>
+type WireValue = settings.SettingValue | settings.SettingScalarValue | undefined
 
-const int32 = (value: settings.SettingValue | settings.SettingScalarValue | undefined) =>
-  value?.valueType.case === 'int32Value' ? value.valueType.value : null
+const int32 = (value: WireValue) => (value?.valueType.case === 'int32Value' ? value.valueType.value : null)
+
+function unwrap(value: WireValue): SettingValue | null {
+  switch (value?.valueType.case) {
+    case 'int32Value':
+    case 'boolValue':
+    case 'stringValue':
+    case 'bytesValue':
+      return value.valueType.value
+    default:
+      return null
+  }
+}
+
+function wrap(value: SettingValue): MessageInitShape<typeof settings.SettingValueSchema> {
+  if (typeof value === 'number') return { valueType: { case: 'int32Value', value } }
+  if (typeof value === 'boolean') return { valueType: { case: 'boolValue', value } }
+  if (typeof value === 'string') return { valueType: { case: 'stringValue', value } }
+  return { valueType: { case: 'bytesValue', value } }
+}
 
 /**
  * Settings are addressed by the owning subsystem's index plus a key. Writes go to RAM;
@@ -38,10 +59,25 @@ export class CustomSettingsApi {
     this.channel = channel
   }
 
+  /** Null when the owner has no setting under that key. */
+  async read(ownerIndex: number, key: string): Promise<SettingValue | null> {
+    try {
+      return unwrap((await this.getSetting(ownerIndex, key, false))?.value)
+    } catch (error) {
+      if (error instanceof CustomSettingsError) return null
+      throw error
+    }
+  }
+
+  async write(ownerIndex: number, key: string, value: SettingValue): Promise<void> {
+    await this.call({
+      case: 'writeSetting',
+      value: { setting: { customSubsystemIndex: ownerIndex, key }, value: wrap(value), mode: settings.SettingWriteMode.MEMORY },
+    })
+  }
+
   async getNumber(ownerIndex: number, key: string): Promise<NumberSetting> {
-    const setting = { customSubsystemIndex: ownerIndex, key }
-    const response = await this.call({ case: 'getSetting', value: { setting, requireMeta: true, requireDefault: true } })
-    const found = response.case === 'getSetting' ? response.value.setting : undefined
+    const found = await this.getSetting(ownerIndex, key, true)
     const value = int32(found?.value)
     if (!found || value === null) throw new CustomSettingsError(`${key} is not a number setting`)
     const range = found.meta?.constraints.find((constraint) => constraint.constraintType.case === 'range')
@@ -56,15 +92,8 @@ export class CustomSettingsApi {
     }
   }
 
-  async writeNumber(ownerIndex: number, key: string, value: number): Promise<void> {
-    await this.call({
-      case: 'writeSetting',
-      value: {
-        setting: { customSubsystemIndex: ownerIndex, key },
-        value: { valueType: { case: 'int32Value', value } },
-        mode: settings.SettingWriteMode.MEMORY,
-      },
-    })
+  writeNumber(ownerIndex: number, key: string, value: number): Promise<void> {
+    return this.write(ownerIndex, key, value)
   }
 
   async save(ownerIndex: number): Promise<void> {
@@ -78,6 +107,12 @@ export class CustomSettingsApi {
   /** Erases the saved value, so the firmware's built-in default applies again. */
   async reset(ownerIndex: number, key: string): Promise<void> {
     await this.call({ case: 'resetSettings', value: { scope: { customSubsystemIndex: ownerIndex, key } } })
+  }
+
+  private async getSetting(ownerIndex: number, key: string, details: boolean): Promise<settings.Setting | undefined> {
+    const setting = { customSubsystemIndex: ownerIndex, key }
+    const response = await this.call({ case: 'getSetting', value: { setting, requireMeta: details, requireDefault: details } })
+    return response.case === 'getSetting' ? response.value.setting : undefined
   }
 
   private async call(requestType: RequestType): Promise<settings.Response['responseType']> {
