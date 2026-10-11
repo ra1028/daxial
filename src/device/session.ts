@@ -62,6 +62,11 @@ export class DeviceSession {
     return [...this.subsystemIndexes.keys()]
   }
 
+  /** The build-specific index of a subsystem, for requests that name another subsystem by index. */
+  subsystemIndex(identifier: string): number | null {
+    return this.subsystemIndexes.get(identifier) ?? null
+  }
+
   /** Null when the firmware was built without that subsystem. */
   subsystem(identifier: string): SubsystemChannel | null {
     const index = this.subsystemIndexes.get(identifier)

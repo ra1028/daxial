@@ -167,6 +167,24 @@ describe('App', () => {
     )
   })
 
+  it('changes the sensor resolution within its range and resets it to the firmware default', async () => {
+    const user = await connect()
+    await user.click(screen.getByRole('tab', { name: 'Trackball' }))
+    const sensor = await screen.findByRole('region', { name: 'Sensor' })
+    const cpi = within(sensor).getByRole('spinbutton', { name: /Resolution, CPI \(608–4826\)/ })
+    expect(cpi).toHaveProperty('value', '1400')
+
+    await user.clear(cpi)
+    await user.type(cpi, '800{Enter}')
+    await screen.findByText('Unsaved changes')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await screen.findByText('All changes saved')
+    await vi.waitFor(() => expect(within(screen.getByRole('region', { name: 'Sensor' })).getByRole('spinbutton')).toHaveProperty('value', '800'))
+
+    await user.click(within(screen.getByRole('region', { name: 'Sensor' })).getByRole('button', { name: 'Reset to firmware default' }))
+    await vi.waitFor(() => expect(within(screen.getByRole('region', { name: 'Sensor' })).getByRole('spinbutton')).toHaveProperty('value', '1400'))
+  })
+
   it('keeps a saved trackball speed and shows it as a ratio', async () => {
     const user = await connect()
     await user.click(screen.getByRole('tab', { name: 'Trackball' }))

@@ -22,6 +22,7 @@ connected keyboard and applies changes live, without a firmware rebuild.
 | `pnpm test` | Unit tests, including the app's keyboard contract against the fake keyboard |
 | `pnpm test:device` | The same contract against the keyboard on USB (read and RAM-only steps) |
 | `DAXIAL_FLASH_WRITES=1 pnpm test:device` | Also the steps that write to flash; each restores what it changed |
+| `pnpm identify` | Print the connected keyboard's name and the custom subsystems its firmware carries |
 | `pnpm snapshot fixtures/<name>.snapshot.json` | Record a connected keyboard's state as the fake keyboard's seed |
 | `pnpm generate` | Regenerate `src/gen` from `proto/` |
 

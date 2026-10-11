@@ -1,9 +1,11 @@
 import type { ConnectedKeyboard, KeyboardStore } from '../app/keyboard-store'
 import type { DeviceSession } from '../device/session'
+import { hasSensorSettings } from '../subsystems/dax-trackball'
 import { type Processor, type ProcessorSetting, type ProcessorSettings, RIP_IDENTIFIER, RipApi } from '../subsystems/rip'
 import { NumberField } from './BindingEditor'
 import { layerLabels } from './context'
 import { labelClass, Toggle } from './fields'
+import { SensorSettings } from './SensorSettings'
 import { useDeviceData } from './use-device-data'
 
 interface Props {
@@ -58,6 +60,7 @@ export function TrackballTab({ keyboard, store, busy, revision }: Props) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-wrap content-start gap-4 overflow-auto p-6">
+      {hasSensorSettings(keyboard.subsystems) && <SensorSettings store={store} busy={busy} revision={revision} />}
       {processors.map((processor) => (
         <section key={processor.id} aria-label={processor.name} className="flex w-96 flex-col gap-4 rounded-xl border border-border bg-surface-0 p-4">
           <div className="flex items-baseline justify-between">
