@@ -47,7 +47,8 @@ export function accepts(descriptor: ParamDescriptor, value: number, context: Par
     case 'constant':
       return value === type.value
     case 'range':
-      return value >= type.value.min && value <= type.value.max
+      // Parameters travel as uint32 while a range is declared in int32.
+      return (value | 0) >= type.value.min && (value | 0) <= type.value.max
     case 'layerId':
       return context.layerIds.includes(value)
     case 'hidUsage': {
@@ -69,7 +70,7 @@ function defaultFor(descriptor: ParamDescriptor, context: ParamContext): number 
     case 'constant':
       return type.value
     case 'range':
-      return type.value.min
+      return type.value.min >>> 0
     case 'layerId':
       return context.layerIds[0] ?? 0
     case 'hidUsage':

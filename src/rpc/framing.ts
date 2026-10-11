@@ -2,6 +2,9 @@ const SOF = 0xab
 const ESC = 0xac
 const EOF = 0xad
 
+/** Far above any Studio message; a frame that never ends is dropped instead of growing without bound. */
+const MAX_FRAME_BYTES = 64 * 1024
+
 const isReserved = (byte: number) => byte === SOF || byte === ESC || byte === EOF
 
 export function encodeFrame(payload: Uint8Array): Uint8Array {
@@ -28,6 +31,11 @@ export class FrameDecoder {
     for (const byte of chunk) {
       if (this.frame === null) {
         if (byte === SOF) this.frame = []
+        continue
+      }
+      if (this.frame.length >= MAX_FRAME_BYTES) {
+        this.frame = byte === SOF ? [] : null
+        this.escaped = false
         continue
       }
       if (this.escaped) {

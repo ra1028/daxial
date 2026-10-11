@@ -51,6 +51,7 @@ export function KeymapTab({ keyboard, store, busy }: Props) {
               {layers.find((each) => each.id === layer.id)?.label} · Key {selected}
             </h2>
             <BindingEditor
+              key={`${layer.id}:${selected}`}
               value={binding}
               behaviors={keyboard.behaviors}
               layers={layers}

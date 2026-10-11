@@ -25,8 +25,8 @@ const toneClass = {
 const sizeClass = (text: string) => (text.length <= 2 ? 'text-base' : text.length <= 5 ? 'text-xs' : 'text-[10px]')
 
 export function KeyboardView({ keys, layer, context, selected, onSelect }: Props) {
-  const width = Math.max(...keys.map((key) => key.x + key.width)) * UNIT
-  const height = Math.max(...keys.map((key) => key.y + key.height)) * UNIT
+  const width = Math.max(0, ...keys.map((key) => key.x + key.width)) * UNIT
+  const height = Math.max(0, ...keys.map((key) => key.y + key.height)) * UNIT
 
   return (
     <div className="relative mx-auto" style={{ width, height }} role="group" aria-label="Keys">

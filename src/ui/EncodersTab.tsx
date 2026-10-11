@@ -4,7 +4,7 @@ import type { Binding as RsrBindingMessage } from '../gen/cormoran/rsr/custom_pb
 import { describeBinding } from '../keymap/describe'
 import { isTwoAxisBehavior } from '../keymap/two-axis'
 import type { RotationDirection, RsrBinding } from '../subsystems/rsr'
-import { BindingEditor } from './BindingEditor'
+import { BindingEditor, NumberField } from './BindingEditor'
 import { describeContext, layerLabels } from './context'
 
 interface Props {
@@ -126,6 +126,8 @@ export function EncodersTab({ keyboard, store, busy }: Props) {
             </h2>
             <div className="flex flex-wrap items-start gap-6">
               <BindingEditor
+                key={`${selection.sensorIndex}:${selection.layer}:${selection.direction}`}
+                liveNumbers
                 value={draft}
                 behaviors={keyboard.behaviors}
                 layers={layers}
@@ -133,23 +135,18 @@ export function EncodersTab({ keyboard, store, busy }: Props) {
                 onChange={(next) => setDraft({ ...next, tapMs: draft.tapMs })}
               />
               <div className="flex flex-col gap-1">
-                <label htmlFor="encoder-tap-ms" className="text-[11px] font-semibold uppercase tracking-wide text-fg-subtle">
-                  Tap duration (ms)
-                </label>
-                <input
-                  id="encoder-tap-ms"
-                  type="number"
+                <NumberField
+                  key={`${selection.sensorIndex}:${selection.layer}:${selection.direction}`}
+                  label="Tap duration (ms)"
+                  value={draft.tapMs}
                   min={0}
                   max={1000}
-                  value={draft.tapMs}
                   disabled={busy}
-                  aria-invalid={tapTooShort}
-                  aria-describedby={tapTooShort ? 'encoder-tap-warning' : undefined}
-                  onChange={(event) => setDraft({ ...draft, tapMs: Math.max(0, event.target.valueAsNumber || 0) })}
-                  className="h-8 w-28 rounded-md border border-border bg-surface-0 px-2 font-mono text-sm"
+                  live
+                  onCommit={(tapMs) => setDraft({ ...draft, tapMs })}
                 />
                 {tapTooShort && (
-                  <p id="encoder-tap-warning" role="alert" className="max-w-60 rounded-md bg-warning-soft p-2 text-xs text-warning">
+                  <p className="max-w-60 rounded-md bg-warning-soft p-2 text-xs text-warning">
                     Below {POINTER_MIN_TAP_MS} ms this behavior produces no movement. Use {POINTER_MIN_TAP_MS} or more.
                   </p>
                 )}

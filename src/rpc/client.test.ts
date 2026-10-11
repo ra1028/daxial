@@ -12,6 +12,7 @@ import type { Transport } from './transport'
 function scriptedTransport() {
   let output!: ReadableStreamDefaultController<Uint8Array>
   const requests: studio.Request[] = []
+  const closedWhileLocked: boolean[] = []
   const decoder = new FrameDecoder()
   const transport: Transport = {
     label: 'scripted',
@@ -21,13 +22,16 @@ function scriptedTransport() {
         for (const frame of decoder.push(chunk)) requests.push(fromBinary(studio.RequestSchema, frame))
       },
     }),
-    close: async () => undefined,
+    close: async () => {
+      closedWhileLocked.push(transport.readable.locked || transport.writable.locked)
+    },
   }
   const send = (type: studio.Response['type']) =>
     output.enqueue(encodeFrame(toBinary(studio.ResponseSchema, create(studio.ResponseSchema, { type }))))
   return {
     transport,
     requests,
+    closedWhileLocked,
     respond(requestId: number, subsystem: studio.RequestResponse['subsystem']) {
       send({ case: 'requestResponse', value: create(studio.RequestResponseSchema, { requestId, subsystem }) })
     },
@@ -141,5 +145,40 @@ describe('RpcClient', () => {
     await expect(client.call(lockStateRequest)).rejects.toBeInstanceOf(ClosedError)
     expect(closed).toHaveBeenCalledOnce()
     expect(client.closed).toBe(true)
+  })
+
+  it('releases both stream locks before closing the transport, once, however the connection ends', async () => {
+    const asked = scriptedTransport()
+    const client = new RpcClient(asked.transport)
+    await client.close()
+    await client.close()
+    expect(asked.closedWhileLocked).toEqual([false])
+
+    const dropped = scriptedTransport()
+    const closed = vi.fn()
+    new RpcClient(dropped.transport).onClose(closed)
+    dropped.end()
+    await flush()
+    expect(dropped.closedWhileLocked).toEqual([false])
+    expect(closed).toHaveBeenCalledOnce()
+  })
+
+  it('keeps delivering notifications after one listener throws', async () => {
+    const device = scriptedTransport()
+    const client = new RpcClient(device.transport)
+    const seen = vi.fn()
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    client.onNotification(() => {
+      throw new Error('listener bug')
+    })
+    client.onNotification(seen)
+    device.notify({
+      case: 'keymap',
+      value: create(keymap.NotificationSchema, { notificationType: { case: 'unsavedChangesStatusChanged', value: true } }),
+    })
+    await flush()
+    expect(seen).toHaveBeenCalledOnce()
+    expect(client.closed).toBe(false)
+    logged.mockRestore()
   })
 })

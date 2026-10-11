@@ -16,13 +16,17 @@ server.on('connection', async (socket) => {
   // The browser sends its first request the moment the socket opens, before the serial port is ready.
   const opening = findStudioPort().then(openSerialTransport)
   const writer = opening.then((transport) => transport.writable.getWriter())
+  writer.catch(() => undefined)
   socket.on('message', (data) => {
     writer.then((ready) => ready.write(new Uint8Array(data as Buffer))).catch(() => socket.close())
   })
   socket.on('close', () => {
-    occupied = false
     console.log('client disconnected')
-    opening.then((transport) => transport.close()).catch(() => undefined)
+    // Free the slot only once the port is closed, or a quick reconnect would open a port still closing.
+    opening
+      .then((transport) => transport.close())
+      .catch(() => undefined)
+      .finally(() => void (occupied = false))
   })
   try {
     const transport = await opening
@@ -35,7 +39,8 @@ server.on('connection', async (socket) => {
     }
     socket.close(1000, 'The serial port closed')
   } catch (error) {
-    socket.close(1011, error instanceof Error ? error.message.slice(0, 120) : 'bridge error')
+    console.error(error)
+    socket.close(1011, 'The bridge could not open the serial port')
   }
 })
 

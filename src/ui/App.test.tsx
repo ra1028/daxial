@@ -1,0 +1,142 @@
+// @vitest-environment jsdom
+import { cleanup, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, describe, expect, it } from 'vitest'
+import snapshot from '../../fixtures/dax6.snapshot.json' with { type: 'json' }
+import type { Connector } from '../app/connectors'
+import { KeyboardStore } from '../app/keyboard-store'
+import { type DeviceSnapshot, fromSnapshot } from '../device/snapshot'
+import { createFakeKeyboard } from '../transport/fake-keyboard'
+import { App } from './App'
+
+const fake = (overrides: Partial<ReturnType<typeof fromSnapshot>> = {}): Connector => ({
+  id: 'fake',
+  label: 'Fake keyboard',
+  description: 'In memory',
+  open: async () => createFakeKeyboard({ ...fromSnapshot(snapshot as DeviceSnapshot), ...overrides }),
+})
+
+async function connect(connector: Connector = fake()) {
+  const user = userEvent.setup()
+  render(<App store={new KeyboardStore()} connectors={[connector]} />)
+  await user.click(screen.getByRole('button', { name: /Fake keyboard/ }))
+  await screen.findByRole('heading', { name: 'dax6' })
+  return user
+}
+
+afterEach(cleanup)
+
+describe('App', () => {
+  it('shows why a connection failed and stays on the connect screen', async () => {
+    const user = userEvent.setup()
+    const failing: Connector = { ...fake(), open: async () => Promise.reject(new Error('No port selected')) }
+    render(<App store={new KeyboardStore()} connectors={[failing]} />)
+    await user.click(screen.getByRole('button', { name: /Fake keyboard/ }))
+    expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'No port selected')
+  })
+
+  it('does not offer a connector that cannot work in this browser', () => {
+    render(<App store={new KeyboardStore()} connectors={[{ ...fake(), unavailable: 'No Web Serial here.' }]} />)
+    expect(screen.getByRole('button', { name: /No Web Serial here/ })).toHaveProperty('disabled', true)
+  })
+
+  it('draws every key of the selected layer and follows the layer list', async () => {
+    const user = await connect()
+    const keys = screen.getByRole('group', { name: 'Keys' })
+    expect(within(keys).getAllByRole('button')).toHaveLength(44)
+    expect(within(keys).getByRole('button', { name: 'Key 1: Q' })).toBeDefined()
+
+    await user.click(screen.getByRole('button', { name: 'Layer 3' }))
+    expect(within(keys).queryByRole('button', { name: 'Key 1: Q' })).toBeNull()
+  })
+
+  it('applies a picked key at once, marks the keymap unsaved, and reverts on discard', async () => {
+    const user = await connect()
+    await user.click(screen.getByRole('button', { name: 'Key 1: Q' }))
+    await user.type(screen.getByRole('searchbox', { name: 'Search keys' }), 'esc')
+    await user.click(screen.getByRole('button', { name: 'Esc' }))
+
+    expect(await screen.findByRole('button', { name: 'Key 1: Esc' })).toBeDefined()
+    expect(await screen.findByText('Unsaved keymap changes')).toBeDefined()
+
+    await user.click(screen.getByRole('button', { name: 'Discard' }))
+    expect(await screen.findByRole('button', { name: 'Key 1: Q' })).toBeDefined()
+    expect(await screen.findByText('Keymap saved')).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', true)
+  })
+
+  it('adds a modifier to the selected key and keeps the edit after saving', async () => {
+    const user = await connect()
+    await user.click(screen.getByRole('button', { name: 'Key 1: Q' }))
+    await user.click(screen.getByRole('button', { name: 'Left GUI' }))
+    expect(await screen.findByRole('button', { name: 'Key 1: ⌘Q' })).toBeDefined()
+
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Keymap saved')).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Key 1: ⌘Q' })).toBeDefined()
+  })
+
+  it('switches a key to another behavior with valid default parameters', async () => {
+    const user = await connect()
+    await user.click(screen.getByRole('button', { name: 'Key 1: Q' }))
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Behavior' }), 'Momentary Layer')
+    expect(await screen.findByRole('button', { name: 'Key 1: Layer 0, MO' })).toBeDefined()
+
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Layer' }), 'Layer 4')
+    expect(await screen.findByRole('button', { name: 'Key 1: Layer 4, MO' })).toBeDefined()
+  })
+
+  it('writes an encoder binding only when asked, and warns about a tap too short to scroll', async () => {
+    const user = await connect()
+    await user.click(screen.getByRole('tab', { name: 'Encoders' }))
+    const cell = () => screen.getByRole('button', { name: /^encoder_left, Layer 2, Clockwise/ })
+    await user.click(cell())
+
+    const tap = screen.getByRole('spinbutton', { name: 'Tap duration (ms)' })
+    await user.clear(tap)
+    await user.type(tap, '10')
+    expect(screen.getByText(/Below 16 ms/)).toBeDefined()
+    expect(cell().getAttribute('aria-label')).toContain('tap 20 ms')
+
+    await user.clear(tap)
+    await user.type(tap, '30')
+    expect(screen.queryByText(/Below 16 ms/)).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Write to keyboard' }))
+    await screen.findByRole('button', { name: /^encoder_left, Layer 2, Clockwise.*tap 30 ms/ })
+    expect(screen.getByText('Keymap saved')).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Write to keyboard' })).toHaveProperty('disabled', true)
+  })
+
+  it('shows the picker for the newly selected key, not the previous one', async () => {
+    const user = await connect()
+    await user.click(screen.getByRole('button', { name: 'Key 1: Q' }))
+    await user.type(screen.getByRole('searchbox', { name: 'Search keys' }), 'esc')
+    await user.click(screen.getByRole('button', { name: 'Key 0: Tab' }))
+    expect(screen.getByRole('searchbox', { name: 'Search keys' })).toHaveProperty('value', '')
+    const choices = screen.getByRole('group', { name: 'Key choices' })
+    expect(within(choices).getByRole('button', { name: 'Tab' }).getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('shows the real value again after a number the keyboard would not accept', async () => {
+    const user = await connect()
+    await user.click(screen.getByRole('tab', { name: 'Encoders' }))
+    await user.click(screen.getByRole('button', { name: /^encoder_left, Layer 2, Clockwise/ }))
+    const tap = screen.getByRole('spinbutton', { name: 'Tap duration (ms)' })
+    await user.clear(tap)
+    expect(tap.getAttribute('aria-invalid')).toBe('true')
+    await user.tab()
+    expect(tap).toHaveProperty('value', '20')
+  })
+
+  it('explains the missing encoder screen when the firmware has no runtime encoder bindings', async () => {
+    const user = await connect(fake({ encoders: null }))
+    await user.click(screen.getByRole('tab', { name: 'Encoders' }))
+    expect(screen.getByText(/no runtime encoder bindings/)).toBeDefined()
+  })
+
+  it('returns to the connect screen on disconnect', async () => {
+    const user = await connect()
+    await user.click(screen.getByRole('button', { name: 'Disconnect' }))
+    expect(await screen.findByRole('button', { name: /Fake keyboard/ })).toBeDefined()
+  })
+})

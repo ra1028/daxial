@@ -78,7 +78,7 @@ export class StudioApi {
     const request = create(keymap.SetLayerBindingRequestSchema, { layerId, keyPosition, binding })
     const result = pick(await this.keymap({ case: 'setLayerBinding', value: request }), 'setLayerBinding')
     if (result !== keymap.SetLayerBindingResponse.SET_LAYER_BINDING_RESP_OK) {
-      const code = keymap.SetLayerBindingResponse[result].replace('SET_LAYER_BINDING_RESP_', '')
+      const code = keymap.SetLayerBindingResponse[result]?.replace('SET_LAYER_BINDING_RESP_', '') ?? String(result)
       throw new StudioRequestError('set_layer_binding', code)
     }
   }
@@ -90,7 +90,7 @@ export class StudioApi {
   async saveChanges(): Promise<void> {
     const { result } = pick(await this.keymap({ case: 'saveChanges', value: true }), 'saveChanges')
     if (result.case === 'err') {
-      const code = keymap.SaveChangesErrorCode[result.value].replace('SAVE_CHANGES_ERR_', '')
+      const code = keymap.SaveChangesErrorCode[result.value]?.replace('SAVE_CHANGES_ERR_', '') ?? String(result.value)
       throw new StudioRequestError('save_changes', code)
     }
   }

@@ -1,4 +1,4 @@
-import { useId } from 'react'
+import { useId, useState } from 'react'
 import type { GetBehaviorDetailsResponse } from '../gen/behaviors_pb.js'
 import {
   type BindingValue,
@@ -8,7 +8,7 @@ import {
   paramEditors,
   type ParamSlot,
 } from '../keymap/params'
-import { decodeTwoAxis, encodeTwoAxis, isTwoAxisBehavior } from '../keymap/two-axis'
+import { decodeTwoAxis, encodeTwoAxis, type TwoAxisKind, twoAxisKind } from '../keymap/two-axis'
 import type { LayerLabel } from './context'
 import { KeycodePicker } from './KeycodePicker'
 
@@ -17,6 +17,8 @@ interface Props {
   behaviors: GetBehaviorDetailsResponse[]
   layers: LayerLabel[]
   disabled?: boolean
+  /** Number fields update on every keystroke; for callers that hold a draft rather than writing through. */
+  liveNumbers?: boolean
   onChange(binding: BindingValue): void
 }
 
@@ -26,33 +28,64 @@ const labelClass = 'text-[11px] font-semibold uppercase tracking-wide text-fg-su
 const of = (descriptors: ParamDescriptor[], kind: ParamDescriptor['valueType']['case']) =>
   descriptors.filter((descriptor) => descriptor.valueType.case === kind)
 
-function NumberField(props: { label: string; value: number; min?: number; max?: number; disabled?: boolean; onCommit(value: number): void }) {
+interface NumberFieldProps {
+  label: string
+  value: number
+  min?: number
+  max?: number
+  disabled?: boolean
+  /** Commit every valid keystroke instead of waiting for blur or Enter. */
+  live?: boolean
+  onCommit(value: number): void
+}
+
+/**
+ * While focused the field shows what was typed; otherwise it shows the real
+ * value, so a rejected or normalized entry never lingers on screen.
+ */
+export function NumberField({ label, value, min, max, disabled, live, onCommit }: NumberFieldProps) {
   const id = useId()
+  const [typed, setTyped] = useState<string | null>(null)
+  const parse = (text: string) => {
+    const next = Number(text)
+    const valid = text.trim() !== '' && Number.isInteger(next) && (min === undefined || next >= min) && (max === undefined || next <= max)
+    return valid ? next : null
+  }
+  const commit = (text: string) => {
+    const next = parse(text)
+    if (next !== null && next !== value) onCommit(next)
+  }
   return (
     <div className="flex flex-col gap-1">
       <label htmlFor={id} className={labelClass}>
-        {props.label}
+        {label}
       </label>
       <input
         id={id}
-        key={props.value}
         type="number"
-        defaultValue={props.value}
-        min={props.min}
-        max={props.max}
-        disabled={props.disabled}
+        value={typed ?? String(value)}
+        min={min}
+        max={max}
+        disabled={disabled}
+        aria-invalid={typed !== null && parse(typed) === null}
+        onFocus={() => setTyped(String(value))}
+        onChange={(event) => {
+          setTyped(event.target.value)
+          if (live) commit(event.target.value)
+        }}
         onBlur={(event) => {
-          const next = event.target.valueAsNumber
-          if (Number.isFinite(next) && next !== props.value) props.onCommit(next)
+          setTyped(null)
+          if (!live) commit(event.target.value)
         }}
         onKeyDown={(event) => event.key === 'Enter' && event.currentTarget.blur()}
-        className={`${fieldClass} w-28 font-mono`}
+        className={`${fieldClass} w-28 font-mono aria-invalid:border-danger`}
       />
     </div>
   )
 }
 
 function DescribedParam(props: {
+  live?: boolean
   title: string
   descriptors: ParamDescriptor[]
   value: number
@@ -118,6 +151,7 @@ function DescribedParam(props: {
             min={range.min}
             max={range.max}
             disabled={props.disabled}
+            live={props.live}
             onCommit={props.onChange}
           />
         )
@@ -132,17 +166,17 @@ function DescribedParam(props: {
   )
 }
 
-function TwoAxisParam(props: { value: number; disabled?: boolean; onChange(value: number): void }) {
+function TwoAxisParam(props: { kind: TwoAxisKind; value: number; disabled?: boolean; live?: boolean; onChange(value: number): void }) {
   const { x, y } = decodeTwoAxis(props.value)
   return (
     <div className="flex gap-3">
-      <NumberField label="X (right +)" value={x} min={-32768} max={32767} disabled={props.disabled} onCommit={(next) => props.onChange(encodeTwoAxis({ x: next, y }))} />
-      <NumberField label="Y (up +)" value={y} min={-32768} max={32767} disabled={props.disabled} onCommit={(next) => props.onChange(encodeTwoAxis({ x, y: next }))} />
+      <NumberField label="X (right +)" value={x} min={-32768} max={32767} disabled={props.disabled} live={props.live} onCommit={(next) => props.onChange(encodeTwoAxis({ x: next, y }))} />
+      <NumberField label={`Y (${props.kind.positiveY} +)`} value={y} min={-32768} max={32767} disabled={props.disabled} live={props.live} onCommit={(next) => props.onChange(encodeTwoAxis({ x, y: next }))} />
     </div>
   )
 }
 
-export function BindingEditor({ value, behaviors, layers, disabled, onChange }: Props) {
+export function BindingEditor({ value, behaviors, layers, disabled, liveNumbers, onChange }: Props) {
   const behaviorFieldId = useId()
   const context = { layerIds: layers.map((layer) => layer.id) }
   const behavior = behaviors.find((candidate) => candidate.id === value.behaviorId)
@@ -153,6 +187,7 @@ export function BindingEditor({ value, behaviors, layers, disabled, onChange }: 
     onChange(target ? normalizeBinding(target, next, context) : next)
   }
   const editors = behavior ? paramEditors(behavior, value, context) : null
+  const twoAxis = behavior ? twoAxisKind(behavior.displayName) : undefined
 
   const renderParam = (slot: ParamSlot, title: string, editor: ParamEditor) => {
     if (editor.kind === 'none') return null
@@ -165,6 +200,7 @@ export function BindingEditor({ value, behaviors, layers, disabled, onChange }: 
           min={0}
           max={0xffffffff}
           disabled={disabled}
+          live={liveNumbers}
           onCommit={(next) => change({ ...value, [slot]: next >>> 0 })}
         />
       )
@@ -177,6 +213,7 @@ export function BindingEditor({ value, behaviors, layers, disabled, onChange }: 
         value={value[slot]}
         layers={layers}
         disabled={disabled}
+        live={liveNumbers}
         onChange={(next) => change({ ...value, [slot]: next })}
       />
     )
@@ -203,8 +240,8 @@ export function BindingEditor({ value, behaviors, layers, disabled, onChange }: 
           ))}
         </select>
       </div>
-      {behavior && editors && isTwoAxisBehavior(behavior.displayName) ? (
-        <TwoAxisParam value={value.param1} disabled={disabled} onChange={(param1) => change({ ...value, param1 })} />
+      {twoAxis ? (
+        <TwoAxisParam kind={twoAxis} value={value.param1} disabled={disabled} live={liveNumbers} onChange={(param1) => change({ ...value, param1 })} />
       ) : (
         editors && (
           <>

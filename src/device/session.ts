@@ -1,4 +1,4 @@
-import { RpcClient, type RpcClientOptions } from '../rpc/client'
+import { MetaError, RpcClient, type RpcClientOptions } from '../rpc/client'
 import { StudioApi } from '../rpc/studio'
 import type { Transport } from '../rpc/transport'
 import { RSR_IDENTIFIER, RsrApi } from '../subsystems/rsr'
@@ -33,7 +33,11 @@ export class DeviceSession {
     try {
       const studio = new StudioApi(client)
       const info = await studio.getDeviceInfo()
-      const subsystems = await studio.listCustomSubsystems().catch(() => [])
+      // Stock ZMK has no custom subsystems and refuses the request; any other failure is a real one.
+      const subsystems = await studio.listCustomSubsystems().catch((error) => {
+        if (error instanceof MetaError) return []
+        throw error
+      })
       const indexes = new Map(subsystems.map((subsystem) => [subsystem.identifier, subsystem.index]))
       return new DeviceSession(client, { name: info.name, serialNumber: toHex(info.serialNumber) }, indexes)
     } catch (error) {

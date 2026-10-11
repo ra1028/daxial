@@ -3,9 +3,18 @@
  * one parameter. They publish no metadata, so they are recognized by the
  * node names ZMK gives them.
  */
-const TWO_AXIS_NAMES = new Set(['mouse_move', 'mouse_scroll'])
+const TWO_AXIS = {
+  // Screen coordinates: positive Y moves the pointer down, while positive Y scrolls up.
+  mouse_move: { label: 'Move', positiveY: 'down' },
+  mouse_scroll: { label: 'Scroll', positiveY: 'up' },
+} as const
 
-export const isTwoAxisBehavior = (displayName: string) => TWO_AXIS_NAMES.has(displayName)
+export type TwoAxisKind = (typeof TWO_AXIS)[keyof typeof TWO_AXIS]
+
+export const twoAxisKind = (displayName: string): TwoAxisKind | undefined =>
+  Object.hasOwn(TWO_AXIS, displayName) ? TWO_AXIS[displayName as keyof typeof TWO_AXIS] : undefined
+
+export const isTwoAxisBehavior = (displayName: string) => twoAxisKind(displayName) !== undefined
 
 const toSigned = (value: number) => (value & 0x8000 ? value - 0x10000 : value)
 

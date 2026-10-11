@@ -1,12 +1,12 @@
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
-import { ErrorConditions } from '../gen/meta_pb'
+import { ErrorConditions } from '../gen/meta_pb.js'
 import {
   type Notification,
   type Request,
   type RequestResponse,
   RequestSchema,
   ResponseSchema,
-} from '../gen/studio_pb'
+} from '../gen/studio_pb.js'
 import { encodeFrame, FrameDecoder } from './framing'
 import type { Transport } from './transport'
 
@@ -67,6 +67,7 @@ export interface RpcClientOptions {
 export class RpcClient {
   readonly label: string
   private readonly transport: Transport
+  private readonly reader: ReadableStreamDefaultReader<Uint8Array>
   private readonly writer: WritableStreamDefaultWriter<Uint8Array>
   private readonly timeoutMs: number
   private readonly notificationListeners = new Set<(n: Notification) => void>()
@@ -80,6 +81,7 @@ export class RpcClient {
     this.transport = transport
     this.label = transport.label
     this.timeoutMs = options.timeoutMs ?? 5000
+    this.reader = transport.readable.getReader()
     this.writer = transport.writable.getWriter()
     void this.readLoop()
   }
@@ -104,16 +106,14 @@ export class RpcClient {
     return () => this.closeListeners.delete(listener)
   }
 
-  async close(): Promise<void> {
-    this.finish()
-    // Teardown belongs to the transport: closing the writer first can wait forever on a pipe that never drains.
-    await this.transport.close().catch(() => undefined)
+  close(): Promise<void> {
+    return this.shutdown()
   }
 
   private async exchange(body: RequestBody): Promise<ResponseBody> {
     if (this.closedWith) throw new ClosedError(this.closedWith.cause)
     const id = this.nextId++
-    const request = create(RequestSchema, { requestId: id, subsystem: body })
+    const frame = encodeFrame(toBinary(RequestSchema, create(RequestSchema, { requestId: id, subsystem: body })))
 
     const response = await new Promise<RequestResponse>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -135,9 +135,7 @@ export class RpcClient {
           reject(error)
         },
       }
-      this.writer.write(encodeFrame(toBinary(RequestSchema, request))).catch((error) => {
-        this.pending?.reject(new ClosedError(error))
-      })
+      this.writer.write(frame).catch((error) => void this.shutdown(error))
     })
 
     const { subsystem } = response
@@ -152,18 +150,15 @@ export class RpcClient {
 
   private async readLoop(): Promise<void> {
     const decoder = new FrameDecoder()
-    const reader = this.transport.readable.getReader()
     try {
       for (;;) {
-        const { done, value } = await reader.read()
+        const { done, value } = await this.reader.read()
         if (done) break
         for (const frame of decoder.push(value)) this.dispatch(frame)
       }
-      this.finish()
+      await this.shutdown()
     } catch (error) {
-      this.finish(error)
-    } finally {
-      reader.releaseLock()
+      await this.shutdown(error)
     }
   }
 
@@ -175,16 +170,36 @@ export class RpcClient {
       return
     }
     if (type.case === 'notification') {
-      for (const listener of this.notificationListeners) listener(type.value)
+      for (const listener of this.notificationListeners) isolate(() => listener(type.value))
     } else if (type.case === 'requestResponse' && this.pending?.id === type.value.requestId) {
       this.pending.resolve(type.value)
     }
   }
 
-  private finish(cause?: unknown): void {
+  /**
+   * The one way a connection ends, whether asked for or not. Both stream locks
+   * are released before the transport closes: Web Serial refuses to close a
+   * port whose streams are still locked, which would leave it unopenable.
+   */
+  private async shutdown(cause?: unknown): Promise<void> {
     if (this.closedWith) return
     this.closedWith = { cause }
     this.pending?.reject(new ClosedError(cause))
-    for (const listener of this.closeListeners) listener(cause)
+    await this.reader.cancel().catch(() => undefined)
+    this.reader.releaseLock()
+    // abort, not close: close waits for queued writes to drain, which a dead pipe never does.
+    await this.writer.abort().catch(() => undefined)
+    this.writer.releaseLock()
+    await this.transport.close().catch(() => undefined)
+    for (const listener of this.closeListeners) isolate(() => listener(cause))
+  }
+}
+
+/** A listener that throws must not take the connection or the other listeners down with it. */
+function isolate(notify: () => void): void {
+  try {
+    notify()
+  } catch (error) {
+    console.error(error)
   }
 }

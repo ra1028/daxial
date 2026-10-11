@@ -93,6 +93,25 @@ describe('KeyboardStore', () => {
     expect(store.getState()).toMatchObject({ phase: 'disconnected', keyboard: null, error: 'The keyboard disconnected.' })
   })
 
+  it('keeps both edits when two are issued without waiting for the first', async () => {
+    const { store, keyboard, replacement } = await connected()
+    const layerId = keyboard().keymap.layers[0].id
+    await Promise.all([store.setKeyBinding(layerId, 3, replacement), store.setKeyBinding(layerId, 4, replacement)])
+    expect(bindingAt(keyboard(), layerId, 3)).toEqual(replacement)
+    expect(bindingAt(keyboard(), layerId, 4)).toEqual(replacement)
+    expect(store.getState().busy).toBe(false)
+  })
+
+  it('stays disconnected when disconnect is requested while still connecting', async () => {
+    const store = new KeyboardStore()
+    const transport = createFakeKeyboard(seed())
+    const connecting = store.connect(async () => transport)
+    await store.disconnect()
+    await connecting
+    expect(store.getState()).toMatchObject({ phase: 'disconnected', keyboard: null, error: null })
+    expect(transport.readable.locked).toBe(false)
+  })
+
   it('clears everything on a requested disconnect', async () => {
     const { store } = await connected()
     await store.disconnect()

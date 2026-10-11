@@ -96,7 +96,7 @@ export function KeycodePicker({ value, disabled, onChange }: Props) {
         </div>
       )}
 
-      <div className="flex max-h-44 flex-wrap content-start gap-1 overflow-y-auto" aria-label="Keys">
+      <div className="flex max-h-44 flex-wrap content-start gap-1 overflow-y-auto" role="group" aria-label="Key choices">
         {visible.map((keycode) => (
           <button
             key={keycode.value}

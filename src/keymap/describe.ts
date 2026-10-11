@@ -1,7 +1,7 @@
 import type { GetBehaviorDetailsResponse } from '../gen/behaviors_pb.js'
 import { keycodeLabel } from '../keys/keycodes'
 import { accepts, type BindingValue, type ParamDescriptor, type ParamEditor, paramEditors } from './params'
-import { decodeTwoAxis, isTwoAxisBehavior } from './two-axis'
+import { decodeTwoAxis, type TwoAxisKind, twoAxisKind } from './two-axis'
 
 export interface DescribeContext {
   behaviors: Map<number, GetBehaviorDetailsResponse>
@@ -50,8 +50,9 @@ function formatParam(editor: ParamEditor, value: number, context: DescribeContex
   }
 }
 
-const arrow = ({ x, y }: { x: number; y: number }) => {
-  const parts = [x > 0 && `→${x}`, x < 0 && `←${-x}`, y > 0 && `↑${y}`, y < 0 && `↓${-y}`].filter(Boolean)
+const arrow = ({ x, y }: { x: number; y: number }, kind: TwoAxisKind) => {
+  const [positive, negative] = kind.positiveY === 'up' ? ['↑', '↓'] : ['↓', '↑']
+  const parts = [x > 0 && `→${x}`, x < 0 && `←${-x}`, y > 0 && `${positive}${y}`, y < 0 && `${negative}${-y}`].filter(Boolean)
   return parts.join(' ') || '0'
 }
 
@@ -62,9 +63,8 @@ export function describeBinding(binding: BindingValue, context: DescribeContext)
   const name = behavior.displayName
   if (name === 'Transparent') return { primary: '▽', tone: 'transparent' }
   if (name === 'None') return { primary: '', tone: 'none' }
-  if (isTwoAxisBehavior(name)) {
-    return { primary: arrow(decodeTwoAxis(binding.param1)), secondary: name === 'mouse_scroll' ? 'Scroll' : 'Move', tone: 'action' }
-  }
+  const twoAxis = twoAxisKind(name)
+  if (twoAxis) return { primary: arrow(decodeTwoAxis(binding.param1), twoAxis), secondary: twoAxis.label, tone: 'action' }
 
   const editors = paramEditors(behavior, binding, { layerIds: context.layers.map((layer) => layer.id) })
   const first = formatParam(editors.param1, binding.param1, context)

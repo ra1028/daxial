@@ -110,8 +110,11 @@ describe('describeBinding', () => {
     expect(describeIt('None')).toEqual({ primary: '', tone: 'none' })
   })
 
-  it('shows pointer movement as a direction and amount', () => {
+  it('shows pointer movement as a direction and amount, with Y up for scroll and down for move', () => {
     expect(describeIt('mouse_scroll', 65416)).toEqual({ primary: '↓120', secondary: 'Scroll', tone: 'action' })
+    expect(describeIt('mouse_scroll', 120)).toMatchObject({ primary: '↑120' })
+    expect(describeIt('mouse_move', 600)).toEqual({ primary: '↓600', secondary: 'Move', tone: 'action' })
+    expect(describeIt('mouse_move', 0x10000 - 600)).toMatchObject({ primary: '↑600' })
   })
 
   it('falls back to the behavior name, and to its id when the behavior is unknown', () => {

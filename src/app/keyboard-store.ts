@@ -29,6 +29,9 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 export class KeyboardStore {
   private state: StoreState = { phase: 'disconnected', keyboard: null, busy: false, error: null }
   private session: DeviceSession | null = null
+  /** Bumped by every connect and disconnect, so a connect that was overtaken can tell and back out. */
+  private generation = 0
+  private queue: Promise<void> = Promise.resolve()
   private readonly listeners = new Set<() => void>()
 
   subscribe = (listener: () => void): (() => void) => {
@@ -40,32 +43,39 @@ export class KeyboardStore {
 
   async connect(open: () => Promise<Transport>): Promise<void> {
     if (this.state.phase !== 'disconnected') return
+    const generation = ++this.generation
     this.update({ phase: 'connecting', error: null })
+    let session: DeviceSession | null = null
     try {
-      const session = await DeviceSession.open(await open())
-      this.session = session
-      session.client.onNotification(({ subsystem }) => {
-        if (subsystem.case !== 'keymap') return
+      session = await DeviceSession.open(await open())
+      const opened = session
+      opened.client.onNotification(({ subsystem }) => {
+        if (subsystem.case !== 'keymap' || this.session !== opened) return
         const { notificationType } = subsystem.value
         if (notificationType.case === 'unsavedChangesStatusChanged') this.patchKeyboard({ unsaved: notificationType.value })
       })
-      session.client.onClose(() => {
-        if (this.session !== session) return
+      opened.client.onClose(() => {
+        if (this.session !== opened) return
         this.session = null
         this.update({ phase: 'disconnected', keyboard: null, busy: false, error: 'The keyboard disconnected.' })
       })
-      const model = await loadKeyboard(session)
-      const unsaved = await session.studio.checkUnsavedChanges()
+      const model = await loadKeyboard(opened)
+      const unsaved = await opened.studio.checkUnsavedChanges()
+      if (generation !== this.generation) return void (await opened.close())
+      this.session = opened
       this.update({ phase: 'connected', keyboard: { ...model, unsaved } })
     } catch (error) {
-      await this.dropSession()
-      this.update({ phase: 'disconnected', keyboard: null, error: message(error) })
+      await session?.close()
+      if (generation === this.generation) this.update({ phase: 'disconnected', keyboard: null, error: message(error) })
     }
   }
 
   async disconnect(): Promise<void> {
-    await this.dropSession()
+    this.generation++
+    const { session } = this
+    this.session = null
     this.update({ phase: 'disconnected', keyboard: null, busy: false, error: null })
+    await session?.close()
   }
 
   dismissError(): void {
@@ -78,7 +88,8 @@ export class KeyboardStore {
       try {
         await session.studio.setLayerBinding({ layerId, keyPosition, binding })
       } catch (error) {
-        this.patchKeyboard({ keymap: await session.studio.getKeymap() })
+        const keymap = await session.studio.getKeymap().catch(() => null)
+        if (keymap) this.patchKeyboard({ keymap })
         throw error
       }
       const keymap = clone(KeymapSchema, keyboard.keymap)
@@ -108,36 +119,40 @@ export class KeyboardStore {
     return this.run(async (session, keyboard) => {
       const { rsr } = session
       if (!rsr || !keyboard.encoders) throw new Error('This keyboard has no runtime encoder bindings.')
-      try {
-        await rsr.setBinding(target)
-      } finally {
+      const reread = async () => {
         const layers = await rsr.getAllLayerBindings(target.sensorIndex)
-        const encoders: EncoderModel[] = keyboard.encoders.map((encoder) =>
+        const encoders: EncoderModel[] = keyboard.encoders!.map((encoder) =>
           encoder.sensor.index === target.sensorIndex ? { ...encoder, layers } : encoder,
         )
         this.patchKeyboard({ encoders })
       }
+      try {
+        await rsr.setBinding(target)
+      } catch (error) {
+        await reread().catch(() => undefined)
+        throw error
+      }
+      await reread()
     })
   }
 
-  private async run(operation: (session: DeviceSession, keyboard: ConnectedKeyboard) => Promise<void>): Promise<void> {
-    const { session } = this
-    const { keyboard } = this.state
-    if (!session || !keyboard) return
-    this.update({ busy: true, error: null })
-    try {
-      await operation(session, keyboard)
-    } catch (error) {
-      if (this.session === session) this.update({ error: message(error) })
-    } finally {
-      if (this.session === session) this.update({ busy: false })
-    }
-  }
-
-  private async dropSession(): Promise<void> {
-    const { session } = this
-    this.session = null
-    await session?.close()
+  /** Operations run one at a time, each against the state the previous one left. */
+  private run(operation: (session: DeviceSession, keyboard: ConnectedKeyboard) => Promise<void>): Promise<void> {
+    const next = this.queue.then(async () => {
+      const { session } = this
+      const { keyboard } = this.state
+      if (!session || !keyboard) return
+      this.update({ busy: true, error: null })
+      try {
+        await operation(session, keyboard)
+      } catch (error) {
+        if (this.session === session) this.update({ error: message(error) })
+      } finally {
+        if (this.session === session) this.update({ busy: false })
+      }
+    })
+    this.queue = next
+    return next
   }
 
   private patchKeyboard(patch: Partial<ConnectedKeyboard>): void {
