@@ -63,6 +63,15 @@ pass; a fake that drifts from the firmware hides bugs.
 After editing the dax6 keymap or firmware, refresh the seed:
 `pnpm snapshot fixtures/dax6.snapshot.json`.
 
+To check something that needs a hand on the keyboard (gesture recognition, drawing a pattern), run
+`pnpm exec tsx dev/watch-gestures.ts` and read what the keyboard reports while the person draws.
+
+## Conventions
+
+- Everything in this repository is written in English: code, comments, commit messages, documents
+  and issue text.
+- Decisions that need the owner go to GitHub issues in this repository, not into the code.
+
 ## Vendored and generated files
 
 | Path | Source | Update with |
@@ -86,5 +95,13 @@ Found on hardware; each has a guard or a test, so check here before "simplifying
   discard can see the slots empty for a moment (`dev/verify-features.ts` waits).
 - Layer bitmasks in the runtime input processor, the combos and the gesture profiles count layer
   positions in keymap order, not layer ids.
+- Studio notifications raised while no program holds the serial port open pile up in the firmware's
+  256-byte transmit buffer, and the firmware waits forever once it is full, which stops the whole
+  keyboard. So the app must turn gesture events off before it lets go of the port, and a firmware
+  module must not notify at boot. The Gestures screen turns them off when it unmounts; closing the
+  browser tab with the live view on does not, which is a known gap. `dax6` leaves 108 bytes
+  there at every boot (the default macro, raised by `zmk-feature-runtime-macro`).
+- A settings reset reassigns behavior local ids. Never store a behavior id outside the keyboard;
+  read it from the connected keyboard each time.
 - With both halves on USB there are two `usbmodem` ports; only the central answers Studio RPC.
   Set `DAXIAL_PORT` for the device tools.
