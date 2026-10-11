@@ -36,7 +36,8 @@ export function KeyboardView({ keys, layer, context, selected, marked, disabled,
       {keys.map((key, position) => {
         const binding = layer.bindings[position]
         const description = binding ? describeBinding(binding, context) : { primary: '?', tone: 'unknown' as const }
-        const isSelected = position === selected || (marked?.includes(position) ?? false)
+        const isMarked = marked?.includes(position) ?? false
+        const isSelected = position === selected || isMarked
         const legend = [description.primary, description.secondary].filter(Boolean).join(', ') || 'no action'
         return (
           <button
@@ -48,7 +49,7 @@ export function KeyboardView({ keys, layer, context, selected, marked, disabled,
             onClick={() => onSelect(position)}
             className={`absolute flex flex-col items-center justify-center overflow-hidden rounded-lg border font-mono leading-tight shadow-key transition-colors hover:border-border-strong ${
               toneClass[description.tone]
-            } ${isSelected ? 'z-10 !border-accent ring-2 ring-accent-ring' : ''}`}
+            } ${isSelected ? 'z-10 !border-accent ring-2 ring-accent-ring' : ''} ${isMarked ? '!bg-ink !text-white' : ''}`}
             style={{
               left: key.x * UNIT + GAP / 2,
               top: key.y * UNIT + GAP / 2,
