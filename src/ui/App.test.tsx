@@ -209,6 +209,7 @@ describe('App', () => {
     await user.click(within(sets).getByRole('button', { name: 'browse' }))
     expect(screen.getAllByRole('button', { name: /^Gesture / })).toHaveLength(4)
     const applies = () => screen.getByRole('group', { name: 'Applies while one of these layers is active' })
+    expect(within(applies()).getByRole('checkbox', { name: 'Layer 9' })).toHaveProperty('checked', true)
     expect(within(applies()).getByRole('checkbox', { name: 'Layer 8' })).toHaveProperty('checked', false)
     await user.click(within(sets).getByRole('button', { name: 'mac' }))
     expect(within(applies()).getByRole('checkbox', { name: 'Layer 8' })).toHaveProperty('checked', true)
