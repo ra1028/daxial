@@ -3,7 +3,7 @@ import type { DeviceSession } from '../device/session'
 import { hasSensorSettings } from '../subsystems/dax-trackball'
 import { type Processor, type ProcessorSetting, type ProcessorSettings, RIP_IDENTIFIER, RipApi } from '../subsystems/rip'
 import { layerLabels } from './context'
-import { LayerPicker, NumberField, ScreenHead, Section, SelectField, Switch } from './kit'
+import { LayerPicker, NumberField, ResetButton, ScreenHead, Section, SelectField, Switch } from './kit'
 import { SensorSettings } from './SensorSettings'
 import { useDeviceData } from './use-device-data'
 
@@ -22,9 +22,10 @@ const api = (session: DeviceSession) => {
 
 const loadProcessors = (session: DeviceSession) => api(session).listProcessors()
 
+/** Three significant digits below a thousand, so a small ratio still reads as a number: 1/3000 is ×0.000333. */
 const ratio = (processor: Processor) => {
   const value = processor.scaleMultiplier / processor.scaleDivisor
-  return `×${Number.isInteger(value) ? value : value.toFixed(3).replace(/0+$/, '')}`
+  return `×${value >= 1000 ? Math.round(value) : Number(value.toPrecision(3))}`
 }
 
 const humanize = (name: string) => {
@@ -55,10 +56,14 @@ export function TrackballTab({ keyboard, store, busy, revision }: Props) {
     store.use(async (session) => {
       try {
         await api(session).set(id, setting, value)
-        store.markPending(RIP_IDENTIFIER, {
-          save: (current) => api(current).saveAll(),
-          discard: (current) => api(current).discardAll(),
-        })
+        store.markPending(
+          RIP_IDENTIFIER,
+          {
+            save: (current) => api(current).saveAll(),
+            discard: (current) => api(current).discardAll(),
+          },
+          String(id),
+        )
       } finally {
         await refresh(session)
       }
@@ -67,6 +72,8 @@ export function TrackballTab({ keyboard, store, busy, revision }: Props) {
     store.use(async (session) => {
       try {
         await api(session).reset(id)
+        // A reset is stored at once; the other card may still hold an edit.
+        store.clearPending(RIP_IDENTIFIER, String(id))
       } finally {
         await refresh(session)
       }
@@ -75,21 +82,21 @@ export function TrackballTab({ keyboard, store, busy, revision }: Props) {
   return (
     <div className="body">
       <main className="panel main">
-        <ScreenHead title="Trackball">Roll the ball while you change a value; it applies at once.</ScreenHead>
+        <ScreenHead title="Trackball">Roll the ball while you change a value: it applies at once, and Save keeps it after a restart.</ScreenHead>
         <div className="flex flex-wrap items-start gap-[14px]">
           {hasSensorSettings(keyboard.subsystems) && <SensorSettings store={store} busy={busy} revision={revision} />}
           {processors.map((processor) => (
             <section key={processor.id} aria-label={humanize(processor.name)} className="card max-w-[520px] min-w-0 flex-[1_1_320px]">
               <div className="hstack">
                 <h2>{humanize(processor.name)}</h2>
-                <button type="button" disabled={busy} onClick={() => void reset(processor.id)} className="btn sm ghost ml-auto">
-                  Reset
-                </button>
+                <span className="ml-auto">
+                  <ResetButton disabled={busy} onConfirm={() => void reset(processor.id)} />
+                </span>
               </div>
 
               <Section title="Speed">
                 <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-end gap-2">
-                  <NumberField label="Multiply by" unit="×" value={processor.scaleMultiplier} min={1} max={65535} disabled={busy} onCommit={(value) => void change(processor.id, 'scaleMultiplier', value)} />
+                  <NumberField label="Multiply by" value={processor.scaleMultiplier} min={1} max={65535} disabled={busy} onCommit={(value) => void change(processor.id, 'scaleMultiplier', value)} />
                   <NumberField label="Divide by" value={processor.scaleDivisor} min={1} max={65535} disabled={busy} onCommit={(value) => void change(processor.id, 'scaleDivisor', value)} />
                   <span className="mono leading-[38px] font-semibold">= {ratio(processor)}</span>
                 </div>
@@ -104,11 +111,13 @@ export function TrackballTab({ keyboard, store, busy, revision }: Props) {
                 </div>
               </Section>
 
-              <Switch label="Turn movement into scrolling" checked={processor.xyToScrollEnabled} disabled={busy} onChange={(value) => void change(processor.id, 'xyToScrollEnabled', value)} />
+              <Section title="Scrolling">
+                <Switch label="Turn movement into scrolling" checked={processor.xyToScrollEnabled} disabled={busy} onChange={(value) => void change(processor.id, 'xyToScrollEnabled', value)} />
+              </Section>
 
               <LayerPicker
                 label="Active on layers"
-                hint="None chosen: it runs on every layer."
+                hint={processor.activeLayers === 0 ? 'None chosen: it runs on every layer.' : 'Runs only while one of these is active.'}
                 mask={processor.activeLayers}
                 layers={layers}
                 disabled={busy}

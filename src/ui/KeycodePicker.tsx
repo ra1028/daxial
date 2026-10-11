@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import {
-  findKeycode,
+  baseKeycode,
   KEY_CATEGORIES,
   KEYCODES,
   type KeyCategory,
@@ -26,13 +26,19 @@ const matches = (query: string) => {
  * the toggles add to them.
  */
 export function KeycodePicker({ value, disabled, onChange }: Props) {
-  const exact = findKeycode(value)
-  const base = exact ?? findKeycode(splitModifiers(value).usage)
+  const base = baseKeycode(value)
   const baseValue = base?.value ?? splitModifiers(value).usage
   const extraMods = splitModifiers(value).mods & ~splitModifiers(baseValue).mods
 
   const [category, setCategory] = useState<KeyCategory>(base?.category ?? 'Letters')
+  // The key can change from outside: a key press, a discard. The category on show follows it.
+  const [shownBase, setShownBase] = useState(baseValue)
+  if (shownBase !== baseValue) {
+    setShownBase(baseValue)
+    if (base) setCategory(base.category)
+  }
   const [query, setQuery] = useState('')
+  const choices = useRef<HTMLDivElement>(null)
   const visible = useMemo(() => {
     if (query.trim() === '') return KEYCODES.filter((keycode) => keycode.category === category)
     const match = matches(query)
@@ -51,6 +57,19 @@ export function KeycodePicker({ value, disabled, onChange }: Props) {
         placeholder="Search keys"
         aria-label="Search keys"
         data-key-search
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing) return
+          // Leaving the search hands the focus to the keys below it, not to nowhere.
+          const leave = () => {
+            setQuery('')
+            requestAnimationFrame(() => choices.current?.querySelector<HTMLElement>('[aria-pressed="true"], button')?.focus())
+          }
+          if (event.key === 'Escape') leave()
+          else if (event.key === 'Enter' && !disabled && query.trim() !== '' && visible[0]) {
+            emit(visible[0].value, extraMods)
+            leave()
+          }
+        }}
         className="control"
       />
 
@@ -71,7 +90,7 @@ export function KeycodePicker({ value, disabled, onChange }: Props) {
         </div>
       )}
 
-      <div className="flex max-h-64 flex-wrap content-start gap-1.5 overflow-y-auto p-0.5" role="group" aria-label="Key choices">
+      <div className="flex max-h-64 flex-wrap content-start gap-1.5 overflow-y-auto p-0.5" role="group" aria-label="Key choices" ref={choices}>
         {visible.map((keycode) => (
           <button
             key={keycode.value}
@@ -87,9 +106,12 @@ export function KeycodePicker({ value, disabled, onChange }: Props) {
         ))}
         {visible.length === 0 && <p className="help">No key matches “{query}”.</p>}
       </div>
+      <span role="status" className={query.trim() === '' || visible.length === 0 ? 'sr-only' : 'help'}>
+        {query.trim() !== '' && visible[0] ? `Enter takes ${visible[0].label}, the first of ${visible.length}.` : ''}
+      </span>
 
       <div className="stack gap-2">
-        <span className="caps">With modifiers</span>
+        <span className="label">With modifiers</span>
         <div className="chips" role="group" aria-label="Modifiers">
           {MODIFIERS.map((modifier) => {
             const implied = (splitModifiers(baseValue).mods & modifier.bit) !== 0
