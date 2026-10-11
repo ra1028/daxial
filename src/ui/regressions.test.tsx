@@ -258,3 +258,142 @@ describe('what is still unsaved survives a visit to another screen', () => {
     expect(screen.getByText('Unsaved changes')).toBeDefined()
   })
 })
+
+describe('macros by name', () => {
+  it('lets a key choose a macro by its name and shows that name on the key', async () => {
+    const user = await connect('Macros')
+    await user.type(await screen.findByRole('textbox', { name: 'New macro' }), 'greeting{Enter}')
+    await screen.findByRole('main', { name: 'Macro greeting' })
+    await user.click(screen.getByRole('tab', { name: 'Keymap' }))
+    await user.click(key('Key 1: Q'))
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Behavior' }), 'Runtime Macro')
+    await keys().findByRole('button', { name: 'Key 1: greeting, Macro' })
+    expect((screen.getByRole('combobox', { name: 'Macro' }) as HTMLSelectElement).selectedOptions[0].textContent).toBe('greeting')
+  })
+
+  it('says so when a key plays a macro that does not exist', async () => {
+    const user = await connect()
+    await user.click(key('Key 1: Q'))
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Behavior' }), 'Runtime Macro')
+    await keys().findByRole('button', { name: 'Key 1: Macro 0, Macro' })
+    expect(screen.getByText(/No macro has this number/)).toBeDefined()
+  })
+})
+
+describe('found by the second exploratory pass', () => {
+  it('saves a name that is still being typed when the save shortcut is pressed', async () => {
+    const user = await connect('Combos')
+    const name = await screen.findByRole('textbox', { name: 'Name' })
+    await user.clear(name)
+    await user.type(name, 'typed_name')
+    await user.keyboard('{Meta>}s{/Meta}')
+    await screen.findByRole('button', { name: /^typed_name\s*Tab \+ B/ })
+    await screen.findByText('All changes saved')
+    await user.click(screen.getByRole('button', { name: 'Discard' })).catch(() => undefined)
+    expect(screen.getByRole('button', { name: /^typed_name\s*Tab \+ B/ })).toBeDefined()
+  })
+
+  it('drops the keys held off a combo once the changes are saved', async () => {
+    const user = await connect('Combos')
+    await user.click(await screen.findByRole('button', { name: /^kl_scroll/ }))
+    await user.click(key('Key 20: K'))
+    expect(screen.getByText(/Pick 1 more key/)).toBeDefined()
+    await user.click(screen.getByRole('checkbox', { name: 'Enabled' }))
+    await screen.findByText('Unsaved changes')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await screen.findByText('All changes saved')
+    await vi.waitFor(() => expect(screen.queryByText(/Pick 1 more key/)).toBeNull())
+    expect(screen.getByRole('heading', { name: 'K + L' })).toBeDefined()
+  })
+
+  it('pastes a copied block onto as many other keys', async () => {
+    const user = await connect()
+    await user.click(key('Key 1: Q'))
+    await user.keyboard('{Shift>}{ArrowRight}{/Shift}{Meta>}c{/Meta}')
+    await user.click(key('Key 7: U'))
+    await user.keyboard('{Shift>}{ArrowRight}{/Shift}{Meta>}v{/Meta}')
+    await keys().findByRole('button', { name: 'Key 7: Q' })
+    await keys().findByRole('button', { name: 'Key 8: W' })
+  })
+
+  it('moves the focus with the arrows, and leaves the arrows to a row of tabs', async () => {
+    const user = await connect()
+    await user.click(key('Key 1: Q'))
+    await user.keyboard('{ArrowRight}')
+    expect(document.activeElement).toBe(key('Key 2: W'))
+    screen.getByRole('tab', { name: 'Letters' }).focus()
+    await user.keyboard('{ArrowRight}')
+    expect(key('Key 2: W').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByRole('tab', { name: 'Numbers' }).getAttribute('aria-selected')).toBe('true')
+  })
+
+  it('stops at the end of the thumb row', async () => {
+    const user = await connect()
+    await user.click(key('Key 43: Lang1, Layer 2'))
+    await user.keyboard('{ArrowRight}')
+    expect(key('Key 43: Lang1, Layer 2').getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('ends the wait for a key when the commands open', async () => {
+    const user = await connect()
+    await user.click(key('Key 1: Q'))
+    await user.keyboard('{Enter}')
+    await user.click(screen.getByRole('button', { name: 'Commands' }))
+    await user.keyboard('{Escape}')
+    await user.keyboard('z')
+    expect(key('Key 1: Q')).toBeDefined()
+  })
+
+  it('does not call a quiet time of zero wrong, and stops asking when the user moves on', async () => {
+    const user = await connect('Combos')
+    await user.click(await screen.findByRole('spinbutton', { name: 'Quiet time before' }))
+    expect(screen.getByRole('spinbutton', { name: 'Quiet time before' }).getAttribute('aria-invalid')).toBe('false')
+
+    await user.click(key('Key 1: Q'))
+    await user.click(await screen.findByRole('button', { name: 'Reset to firmware default' }))
+    expect(screen.getByRole('button', { name: 'Reset for good' })).toBeDefined()
+    await user.click(screen.getByRole('checkbox', { name: 'Enabled' }))
+    expect(screen.queryByRole('button', { name: 'Reset for good' })).toBeNull()
+  })
+})
+
+describe('number fields that wait for Enter', () => {
+  it('keeps a number out of range with its reason, and lets a discard replace it', async () => {
+    const user = await connect('Combos')
+    await user.click(await screen.findByRole('button', { name: 'Timing' }))
+    const within50 = screen.getByRole('spinbutton', { name: 'Keys must land within' })
+    await user.clear(within50)
+    await user.type(within50, '70{Enter}')
+    await screen.findByText('Unsaved changes')
+    await user.clear(within50)
+    await user.type(within50, '99999')
+    await user.tab()
+    expect(within50).toHaveProperty('value', '99999')
+    expect(screen.getByText('A whole number between 1 and 65535')).toBeDefined()
+
+    await user.click(screen.getByRole('button', { name: 'Discard' }))
+    await screen.findByText('All changes saved')
+    await vi.waitFor(() => expect(screen.getByRole('spinbutton', { name: 'Keys must land within' })).toHaveProperty('value', '50'))
+    await user.click(screen.getByRole('spinbutton', { name: 'Keys must land within' }))
+    await user.keyboard('{Escape}')
+    await user.tab()
+    expect(screen.getByText('All changes saved')).toBeDefined()
+  })
+
+  it('does not report saved after the keyboard refused what was being typed', async () => {
+    const user = await connect('Macros')
+    await user.type(await screen.findByRole('textbox', { name: 'New macro' }), 'one{Enter}')
+    await screen.findByRole('main', { name: 'Macro one' })
+    await user.click(screen.getByRole('button', { name: '+ New macro' }))
+    await user.type(screen.getByRole('textbox', { name: 'New macro' }), 'two{Enter}')
+    await screen.findByRole('main', { name: 'Macro two' })
+    await user.click(await screen.findByRole('button', { name: 'Wait' }))
+    await screen.findByText('Unsaved changes')
+    const name = screen.getByRole('textbox', { name: 'Name' })
+    await user.clear(name)
+    await user.type(name, 'one')
+    await user.keyboard('{Meta>}s{/Meta}')
+    expect((await screen.findByRole('alert')).textContent).toContain('already exists')
+    expect(screen.getByText('Unsaved changes')).toBeDefined()
+  })
+})

@@ -68,6 +68,7 @@ export function ConfirmButton(props: {
     setAsking(false)
     if (confirmed) props.onConfirm()
   }
+  const small = props.className?.split(' ').includes('sm') ? 'sm' : ''
   if (!asking) {
     return (
       <>
@@ -91,11 +92,18 @@ export function ConfirmButton(props: {
     )
   }
   return (
-    <span className="hstack" role="group" aria-label={`${props.label}?`} onKeyDown={(event) => event.key === 'Escape' && answer(false)}>
-      <button type="button" disabled={props.disabled} onClick={() => answer(true)} className="btn danger">
+    <span
+      className="hstack flex-wrap justify-end"
+      role="group"
+      aria-label={`${props.label}?`}
+      onKeyDown={(event) => event.key === 'Escape' && answer(false)}
+      // Working elsewhere is an answer too: the question does not stay armed behind the user's back.
+      onBlur={(event) => !event.currentTarget.contains(event.relatedTarget) && setAsking(false)}
+    >
+      <button type="button" disabled={props.disabled} onClick={() => answer(true)} className={`btn danger ${small}`}>
         {props.confirmLabel}
       </button>
-      <button type="button" autoFocus onClick={() => answer(false)} className="btn">
+      <button type="button" autoFocus onClick={() => answer(false)} className={`btn ${small}`}>
         Keep
       </button>
     </span>
@@ -109,7 +117,7 @@ export function ResetButton(props: { disabled: boolean; onConfirm(): void }) {
       label="Reset"
       confirmLabel="Reset for good"
       className="btn sm ghost"
-      description="Back to the values the firmware ships with. Stored at once; Discard does not undo it."
+      description="Back to the values the firmware ships with. Stored for good as soon as it is written. Discard does not undo it."
       disabled={props.disabled}
       onConfirm={props.onConfirm}
     />
@@ -132,13 +140,22 @@ interface NumberFieldProps {
 }
 
 /**
- * While focused the field shows what was typed; otherwise it shows the real
- * value, so a rejected or normalized entry never lingers on screen.
+ * While being edited the field shows what was typed; otherwise it shows the real value. A number
+ * out of range stays with its reason; one the keyboard normalizes is replaced by the real value.
  * Shift with Up or Down steps by ten; Escape puts the real value back.
  */
 export function NumberField({ label, value, min, max, unit, defaultValue, hint, disabled, live, onCommit }: NumberFieldProps) {
   const id = useId()
   const [typed, setTyped] = useState<string | null>(null)
+  // A live field has already passed on what was typed, so the value to go back to is the one the edit began with.
+  const before = useRef(value)
+  const [focused, setFocused] = useState(false)
+  // A value that changes from outside (a discard, a reset) replaces whatever was left in the field.
+  const [shown, setShown] = useState(value)
+  if (shown !== value) {
+    setShown(value)
+    if (!focused) setTyped(null)
+  }
   const parse = (text: string) => {
     const next = Number(text)
     const valid = text.trim() !== '' && Number.isInteger(next) && (min === undefined || next >= min) && (max === undefined || next <= max)
@@ -170,20 +187,31 @@ export function NumberField({ label, value, min, max, unit, defaultValue, hint, 
           value={typed ?? String(value)}
           disabled={disabled}
           aria-invalid={invalid}
-          onFocus={() => setTyped(String(value))}
+          onFocus={() => {
+            setFocused(true)
+            if (typed !== null) return
+            before.current = value
+            setTyped(String(value))
+          }}
           onChange={(event) => {
             setTyped(event.target.value)
             if (live) commit(event.target.value)
           }}
           onBlur={(event) => {
+            setFocused(false)
+            // A number that cannot be sent stays, with its reason, until it is fixed or Escape drops it.
+            // An emptied field is an edit given up, and gets its value back. So does a live field: its
+            // last good keystroke is already in use, and the field must show what is in use.
+            if (!live && parse(event.target.value) === null && event.target.value.trim() !== '') return
             setTyped(null)
             if (!live) commit(event.target.value)
           }}
           onKeyDown={(event) => {
             if (event.key === 'Enter') event.currentTarget.blur()
             if (event.key === 'Escape') {
-              setTyped(String(value))
-              if (live) commit(String(value))
+              const back = live ? before.current : value
+              setTyped(String(back))
+              if (live) commit(String(back))
             }
             // The browser steps by one on its own; Shift makes it ten.
             if (event.shiftKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
@@ -194,10 +222,8 @@ export function NumberField({ label, value, min, max, unit, defaultValue, hint, 
         />
         {unit && <span>{unit}</span>}
       </div>
-      {invalid && min !== undefined && max !== undefined ? (
-        <span className="err">
-          Between {min} and {max}
-        </span>
+      {invalid ? (
+        <span className="err">{min !== undefined && max !== undefined ? `A whole number between ${min} and ${max}` : 'A whole number'}</span>
       ) : (
         (hint || changed) && (
           <span className="help">
@@ -259,7 +285,7 @@ export function TextField({ label, value, placeholder, disabled, hint, check, au
         onBlur={commit}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing) return
-          if (event.key === 'Enter') event.currentTarget.blur()
+          if (event.key === 'Enter' && problem === null) event.currentTarget.blur()
           if (event.key === 'Escape') {
             setTyped(null)
             onCancel?.()

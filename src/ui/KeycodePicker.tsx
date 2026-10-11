@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   baseKeycode,
   KEY_CATEGORIES,
@@ -45,6 +45,16 @@ export function KeycodePicker({ value, disabled, onChange }: Props) {
     return KEYCODES.filter((keycode) => match(keycode.names, keycode.label))
   }, [category, query])
 
+  // In a long category the chosen key may sit below the fold of its own list. Only that list is
+  // scrolled: bringing the key into view the usual way would move the whole inspector.
+  useEffect(() => {
+    const list = choices.current
+    const chosen = list?.querySelector<HTMLElement>('[aria-pressed="true"]')
+    if (!list || !chosen) return
+    const top = chosen.offsetTop - list.offsetTop
+    if (top < list.scrollTop || top + chosen.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = Math.max(0, top - list.clientHeight / 2)
+  }, [category, baseValue])
+
   const emit = (nextBase: number, mods: number) =>
     onChange(withModifiers(nextBase, splitModifiers(nextBase).mods | mods))
 
@@ -62,7 +72,7 @@ export function KeycodePicker({ value, disabled, onChange }: Props) {
           // Leaving the search hands the focus to the keys below it, not to nowhere.
           const leave = () => {
             setQuery('')
-            requestAnimationFrame(() => choices.current?.querySelector<HTMLElement>('[aria-pressed="true"], button')?.focus())
+            requestAnimationFrame(() => (choices.current?.querySelector<HTMLElement>('[aria-pressed="true"]') ?? choices.current?.querySelector<HTMLElement>('button'))?.focus())
           }
           if (event.key === 'Escape') leave()
           else if (event.key === 'Enter' && !disabled && query.trim() !== '' && visible[0]) {
@@ -74,7 +84,20 @@ export function KeycodePicker({ value, disabled, onChange }: Props) {
       />
 
       {query.trim() === '' && (
-        <div className="chips" role="tablist" aria-label="Key categories">
+        <div
+          className="chips"
+          role="tablist"
+          aria-label="Key categories"
+          onKeyDown={(event) => {
+            const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key]
+            if (step === undefined) return
+            event.preventDefault()
+            const next = KEY_CATEGORIES[(KEY_CATEGORIES.indexOf(category) + step + KEY_CATEGORIES.length) % KEY_CATEGORIES.length]
+            setCategory(next)
+            const tabs = event.currentTarget.querySelectorAll<HTMLElement>('[role=tab]')
+            tabs[KEY_CATEGORIES.indexOf(next)]?.focus()
+          }}
+        >
           {KEY_CATEGORIES.map((name) => (
             <button
               key={name}
@@ -102,6 +125,7 @@ export function KeycodePicker({ value, disabled, onChange }: Props) {
             className={`pick min-w-[46px] px-2 ${keycode.value === baseValue ? 'on' : ''}`}
           >
             {keycode.label}
+            {keycode.family && <small className="font-medium opacity-70"> {keycode.family}</small>}
           </button>
         ))}
         {visible.length === 0 && <p className="help">No key matches “{query}”.</p>}

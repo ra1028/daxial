@@ -71,6 +71,8 @@ export function EncodersTab({ keyboard, store, busy }: Props) {
     return toDraft(target.direction === 'cw' ? entry?.cwBinding : entry?.ccwBinding)
   }
   const select = (target: Selection) => {
+    // Choosing the turn already being edited must not throw the edit away.
+    if (selection && target.sensorIndex === selection.sensorIndex && target.layer === selection.layer && target.direction === selection.direction) return
     setSelection(target)
     setDraft(stored(target))
   }
@@ -96,8 +98,9 @@ export function EncodersTab({ keyboard, store, busy }: Props) {
             // Left and right stay within the row.
             if ((step === -1 && at % 2 === 0) || (step === 1 && at % 2 === 1)) return
             const next = cells[at + step]
-            if (!next) return
+            // At the last row there is nowhere to go, and the panel must not scroll instead.
             event.preventDefault()
+            if (!next) return
             next.focus()
             next.click()
           }}
@@ -162,7 +165,7 @@ export function EncodersTab({ keyboard, store, busy }: Props) {
         <Inspector
           label="Encoder binding"
           title={phrase(describeBinding(current, context)) || 'Nothing'}
-          subtitle={`${humanize(sensorName(selection.sensorIndex))} · ${layers.find((layer) => layer.id === selection.layer)?.label ?? ''} · ${directionLabel[selection.direction]}`}
+          subtitle={`${humanize(sensorName(selection.sensorIndex))} · ${layers.find((layer) => layer.id === selection.layer)?.label ?? ''} · ${directionLabel[selection.direction]}${same(draft, current) ? '' : ' · not written yet'}`}
           footer={
             <>
               <div className="hstack">
@@ -192,6 +195,7 @@ export function EncodersTab({ keyboard, store, busy }: Props) {
             value={draft}
             behaviors={keyboard.behaviors}
             layers={layers}
+            macros={keyboard.macros}
             disabled={busy}
             onChange={(next) => setDraft({ ...next, tapMs: draft.tapMs })}
           />

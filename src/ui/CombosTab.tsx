@@ -35,6 +35,10 @@ const api = (session: DeviceSession) => {
 
 const loadSlots = (session: DeviceSession) => api(session).listSlots()
 
+/** After something is deleted or reset its button is gone; the focus goes to what the list now shows. */
+const focusSelected = () =>
+  requestAnimationFrame(() => (document.querySelector<HTMLElement>('.rail .row.on') ?? document.querySelector<HTMLElement>('.rail .row'))?.focus())
+
 const SOURCE_TEXT: Record<ComboSource, string> = {
   [ComboSource.EMPTY]: 'New combo · not added yet',
   [ComboSource.DEFAULT]: 'Comes with the firmware · unchanged',
@@ -53,6 +57,8 @@ const bindingText = (binding: BindingValue, context: DescribeContext) => {
 /** A time that either follows the shared setting (0 on the wire) or replaces it for this combo. */
 function InheritedMs(props: {
   label: string
+  /** The least the keyboard takes for this time; 0 where 0 turns the check off. */
+  min: number
   value: number
   shared: number
   busy: boolean
@@ -64,10 +70,10 @@ function InheritedMs(props: {
       <NumberField
         label={props.label}
         value={inherits ? props.shared : props.value}
-        min={1}
+        min={props.min}
         max={COMBO_LIMITS.maxMs}
         unit="ms"
-        hint={inherits ? (props.shared === 0 ? 'Shared setting · off' : 'Shared setting') : 'Only this combo'}
+        hint={inherits ? (props.shared === 0 ? 'Shared setting · off' : 'Shared setting') : props.min === 0 ? 'Only this combo · 0 goes back to the shared setting' : 'Only this combo'}
         disabled={props.busy}
         onCommit={props.onChange}
       />
@@ -91,7 +97,7 @@ export function CombosTab({ keyboard, store, busy, revision }: Props) {
   })
   // Taking a key out of a two-key combo leaves something the keyboard would refuse. The keys are held
   // here, off the keyboard, until there are enough again.
-  const [loose, setLoose] = useState<{ slot: number; keyPositions: number[] } | null>(null)
+  const [loose, setLoose] = useState<{ slot: number; revision: number; keyPositions: number[] } | null>(null)
   const layers = layerLabels(keyboard)
   const context = describeContext(keyboard)
 
@@ -159,13 +165,14 @@ export function CombosTab({ keyboard, store, busy, revision }: Props) {
     if (empty) return setDraft({ slot, keyPositions: next.keyPositions, binding: next.binding })
     void write((combos) => combos.setCombo(slot, next))
   }
-  const held = !empty && loose?.slot === slot ? loose.keyPositions : null
+  // A Save or a Discard settles what is on the keyboard, and keys held off it go with that.
+  const held = !empty && loose?.slot === slot && loose.revision === revision ? loose.keyPositions : null
   const shownKeys = held ?? config.keyPositions
   const toggleKey = (position: number) => {
     const picked = shownKeys.includes(position)
     const keyPositions = picked ? shownKeys.filter((each) => each !== position) : [...shownKeys, position]
     if (keyPositions.length > COMBO_LIMITS.maxKeyPositions) return
-    if (!empty && keyPositions.length < COMBO_LIMITS.minKeyPositions) return setLoose({ slot, keyPositions })
+    if (!empty && keyPositions.length < COMBO_LIMITS.minKeyPositions) return setLoose({ slot, revision, keyPositions })
     setLoose(null)
     apply({ keyPositions })
   }
@@ -213,7 +220,7 @@ export function CombosTab({ keyboard, store, busy, revision }: Props) {
       {timing ? (
         <>
           <main className="panel main">
-            <ScreenHead title="Timing">These apply to every combo that does not set its own. Select a combo to give it its own. Applies at once; Save keeps it after a restart.</ScreenHead>
+            <ScreenHead title="Timing">These apply to every combo that does not set its own. Select a combo to give it its own. Applies at once. Save keeps it after a restart.</ScreenHead>
             <div className="stack max-w-[560px] gap-[22px]">
               <div className="two">
                 <NumberField
@@ -308,12 +315,12 @@ export function CombosTab({ keyboard, store, busy, revision }: Props) {
                 <>
                   {source === ComboSource.OVERRIDDEN && (
                     <div className="hstack">
-                      <ConfirmButton label="Reset to firmware default" confirmLabel="Reset for good" className="btn" disabled={busy} onConfirm={() => void write((combos) => combos.resetCombo(slot), false)} />
+                      <ConfirmButton label="Reset to firmware default" confirmLabel="Reset for good" className="btn" disabled={busy} onConfirm={() => void write((combos) => combos.resetCombo(slot), false).then(focusSelected)} />
                     </div>
                   )}
                   {source === ComboSource.RUNTIME && (
                     <div className="hstack">
-                      <ConfirmButton label="Delete" confirmLabel="Delete for good" disabled={busy} onConfirm={() => void write((combos) => combos.resetCombo(slot), false)} />
+                      <ConfirmButton label="Delete" confirmLabel="Delete for good" disabled={busy} onConfirm={() => void write((combos) => combos.resetCombo(slot), false).then(focusSelected)} />
                     </div>
                   )}
                   <span>
@@ -349,7 +356,7 @@ export function CombosTab({ keyboard, store, busy, revision }: Props) {
             )}
 
             <Section title="What it does">
-              <BindingEditor key={slot} value={config.binding} behaviors={keyboard.behaviors} layers={layers} disabled={busy} onChange={(binding) => apply({ binding })} />
+              <BindingEditor key={slot} value={config.binding} behaviors={keyboard.behaviors} layers={layers} macros={keyboard.macros} disabled={busy} onChange={(binding) => apply({ binding })} />
             </Section>
 
             {combo && !empty && (
@@ -365,8 +372,9 @@ export function CombosTab({ keyboard, store, busy, revision }: Props) {
 
                 <Section title="Timing">
                   <div className="two">
-                    <InheritedMs label="Keys must land within" value={config.timeoutMs} shared={settings.timeoutMs} busy={busy} onChange={(timeoutMs) => apply({ timeoutMs })} />
+                    <InheritedMs label="Keys must land within" min={1} value={config.timeoutMs} shared={settings.timeoutMs} busy={busy} onChange={(timeoutMs) => apply({ timeoutMs })} />
                     <InheritedMs
+                      min={0}
                       label="Quiet time before"
                       value={config.requirePriorIdleMs}
                       shared={settings.requirePriorIdleMs}

@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useState } from 'react'
+import { useEffect, useEffectEvent, useState, useRef } from 'react'
 import type { ConnectedKeyboard, KeyboardStore } from '../app/keyboard-store'
 import type { DeviceSession } from '../device/session'
 import { describeBinding } from '../keymap/describe'
@@ -110,6 +110,12 @@ export function GesturesTab({ keyboard, store, busy, revision }: Props) {
       unsubscribe?.()
     }
   }, [store])
+
+  // A gesture added to a long list would otherwise be selected out of sight.
+  const gestureList = useRef<HTMLUListElement>(null)
+  useEffect(() => {
+    if (slotIndex !== null) gestureList.current?.querySelector('.item.on')?.scrollIntoView?.({ block: 'nearest' })
+  }, [slotIndex, config])
 
   // Leaving the screen with live view on would keep the keyboard reporting to nobody.
   useEffect(() => {
@@ -240,7 +246,7 @@ export function GesturesTab({ keyboard, store, busy, revision }: Props) {
             }
           >
             {freeSlot < 0 && <span className="help">All {config.slots.length} gestures the keyboard can hold are in use.</span>}
-            <ul className="stack gap-1.5">
+            <ul ref={gestureList} className="stack gap-1.5">
               {gestures.map(({ gesture, index }) => {
                 const legend = legendOf(gesture.binding)
                 return (
@@ -271,7 +277,7 @@ export function GesturesTab({ keyboard, store, busy, revision }: Props) {
 
       {view === 'recognition' && (
         <main className="panel main">
-          <ScreenHead title="Recognition">How the keyboard reads a movement as a gesture. These apply to every set, at once; Save keeps them after a restart.</ScreenHead>
+          <ScreenHead title="Recognition">How the keyboard reads a movement as a gesture. These apply to every set. Applies at once. Save keeps it after a restart.</ScreenHead>
           <section aria-label="Recognition" className="stack max-w-[760px] gap-5">
             <div className="two gap-x-6 gap-y-5">
               <NumberField
@@ -445,6 +451,7 @@ export function GesturesTab({ keyboard, store, busy, revision }: Props) {
                 value={selected.gesture.binding}
                 behaviors={keyboard.behaviors}
                 layers={layers}
+                macros={keyboard.macros}
                 disabled={busy}
                 onChange={(binding) => changeGesture(selected.index, { ...selected.gesture, binding })}
               />
