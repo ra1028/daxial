@@ -1,20 +1,33 @@
 import { useState } from 'react'
 import type { ConnectedKeyboard, KeyboardStore } from '../app/keyboard-store'
 import { EncodersTab } from './EncodersTab'
+import { RIP_IDENTIFIER } from '../subsystems/rip'
 import { KeymapTab } from './KeymapTab'
+import { TrackballTab } from './TrackballTab'
 
 interface Props {
   keyboard: ConnectedKeyboard
   store: KeyboardStore
   busy: boolean
   error: string | null
+  pendingFeatures: boolean
+  revision: number
 }
 
-const TABS = ['Keymap', 'Encoders'] as const
-type Tab = (typeof TABS)[number]
+/** A screen per feature; one that needs a custom subsystem is offered only when the firmware has it. */
+const SCREENS = [
+  { name: 'Keymap', subsystem: null },
+  { name: 'Encoders', subsystem: null },
+  { name: 'Trackball', subsystem: RIP_IDENTIFIER },
+] as const
+type Tab = (typeof SCREENS)[number]['name']
 
-export function Workspace({ keyboard, store, busy, error }: Props) {
+export function Workspace({ keyboard, store, busy, error, pendingFeatures, revision }: Props) {
   const [tab, setTab] = useState<Tab>('Keymap')
+  const tabs = SCREENS.filter((screen) => screen.subsystem === null || keyboard.subsystems.includes(screen.subsystem)).map(
+    (screen) => screen.name,
+  )
+  const unsaved = keyboard.unsaved || pendingFeatures
 
   return (
     <div className="flex h-full flex-col">
@@ -26,7 +39,7 @@ export function Workspace({ keyboard, store, busy, error }: Props) {
           </span>
         </div>
         <div role="tablist" aria-label="Sections" className="flex gap-1">
-          {TABS.map((name) => (
+          {tabs.map((name) => (
             <button
               key={name}
               type="button"
@@ -40,12 +53,12 @@ export function Workspace({ keyboard, store, busy, error }: Props) {
           ))}
         </div>
         <div className="ml-auto flex items-center gap-2">
-          <span role="status" className={`text-xs ${keyboard.unsaved ? 'font-medium text-warning' : 'text-fg-subtle'}`}>
-            {keyboard.unsaved ? 'Unsaved keymap changes' : 'Keymap saved'}
+          <span role="status" className={`text-xs ${unsaved ? 'font-medium text-warning' : 'text-fg-subtle'}`}>
+            {unsaved ? 'Unsaved changes' : 'All changes saved'}
           </span>
           <button
             type="button"
-            disabled={busy || !keyboard.unsaved}
+            disabled={busy || !unsaved}
             onClick={() => void store.discardChanges()}
             className="h-8 rounded-md border border-border px-3 text-sm disabled:opacity-40"
           >
@@ -53,7 +66,7 @@ export function Workspace({ keyboard, store, busy, error }: Props) {
           </button>
           <button
             type="button"
-            disabled={busy || !keyboard.unsaved}
+            disabled={busy || !unsaved}
             onClick={() => void store.saveChanges()}
             className="h-8 rounded-md bg-ink px-3 text-sm font-medium text-white disabled:opacity-40"
           >
@@ -79,11 +92,9 @@ export function Workspace({ keyboard, store, busy, error }: Props) {
       )}
 
       <main className="flex min-h-0 flex-1 flex-col">
-        {tab === 'Keymap' ? (
-          <KeymapTab keyboard={keyboard} store={store} busy={busy} />
-        ) : (
-          <EncodersTab keyboard={keyboard} store={store} busy={busy} />
-        )}
+        {tab === 'Keymap' && <KeymapTab keyboard={keyboard} store={store} busy={busy} />}
+        {tab === 'Encoders' && <EncodersTab keyboard={keyboard} store={store} busy={busy} />}
+        {tab === 'Trackball' && <TrackballTab keyboard={keyboard} store={store} busy={busy} revision={revision} />}
       </main>
     </div>
   )

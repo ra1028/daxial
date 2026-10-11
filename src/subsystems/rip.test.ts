@@ -1,0 +1,57 @@
+import { describe, expect, it } from 'vitest'
+import type { SubsystemChannel } from '../device/session'
+import { RipApi } from './rip'
+import { createFakeRip } from './rip-fake'
+
+function connect() {
+  const fake = createFakeRip()
+  const notifications: Uint8Array[] = []
+  const channel: SubsystemChannel = {
+    call: async (payload) => fake.handle(payload, (notification) => notifications.push(notification)),
+    onNotification: () => () => undefined,
+  }
+  return { api: new RipApi(channel), notifications }
+}
+
+describe('RipApi against the fake', () => {
+  it('lists every processor the keyboard declares, in id order', async () => {
+    const { api } = connect()
+    const processors = await api.listProcessors()
+    expect(processors.map(({ id, name }) => [id, name])).toEqual([
+      [0, 'pointer'],
+      [1, 'scroll'],
+    ])
+    expect(processors[0]).toMatchObject({ xySwapEnabled: true, xInvert: true, scaleMultiplier: 1, scaleDivisor: 1 })
+    expect(processors[1]).toMatchObject({ yInvert: true, scaleDivisor: 64 })
+  })
+
+  it('applies a setting at once and reverts it on discard', async () => {
+    const { api, notifications } = connect()
+    await api.set(0, 'scaleMultiplier', 3)
+    await api.set(0, 'yInvert', true)
+    expect(await api.getProcessor(0)).toMatchObject({ scaleMultiplier: 3, yInvert: true })
+    expect(notifications).toHaveLength(2)
+
+    await api.discardAll()
+    expect(await api.getProcessor(0)).toMatchObject({ scaleMultiplier: 1, yInvert: false })
+  })
+
+  it('keeps a saved setting across a discard and drops it on reset', async () => {
+    const { api } = connect()
+    await api.set(1, 'scaleDivisor', 32)
+    await api.saveAll()
+    await api.set(1, 'scaleDivisor', 8)
+    await api.discardAll()
+    expect(await api.getProcessor(1)).toMatchObject({ scaleDivisor: 32 })
+
+    await api.reset(1)
+    expect(await api.getProcessor(1)).toMatchObject({ scaleDivisor: 64 })
+  })
+
+  it('reports a refused value and an unknown processor', async () => {
+    const { api } = connect()
+    await expect(api.set(0, 'scaleDivisor', 0)).rejects.toThrow('Invalid scale divisor')
+    await expect(api.set(9, 'xInvert', true)).rejects.toThrow('not found')
+    expect(await api.getProcessor(9)).toBeNull()
+  })
+})

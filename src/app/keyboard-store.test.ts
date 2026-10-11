@@ -157,6 +157,6 @@ describe('KeyboardStore', () => {
   it('clears everything on a requested disconnect', async () => {
     const { store } = await connected()
     await store.disconnect()
-    expect(store.getState()).toEqual({ phase: 'disconnected', keyboard: null, busy: false, error: null })
+    expect(store.getState()).toMatchObject({ phase: 'disconnected', keyboard: null, busy: false, error: null, pendingFeatures: false })
   })
 })

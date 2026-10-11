@@ -3,6 +3,12 @@ import { StudioApi } from '../rpc/studio'
 import type { Transport } from '../rpc/transport'
 import { RSR_IDENTIFIER, RsrApi } from '../subsystems/rsr'
 
+/** A custom Studio subsystem on this keyboard: opaque payloads in both directions. */
+export interface SubsystemChannel {
+  call(payload: Uint8Array): Promise<Uint8Array>
+  onNotification(listener: (payload: Uint8Array) => void): () => void
+}
+
 export interface DeviceIdentity {
   name: string
   /** Hex of the hardware id. Stable per unit, so it keys anything stored per keyboard. */
@@ -20,12 +26,18 @@ export class DeviceSession {
   readonly studio: StudioApi
   readonly identity: DeviceIdentity
   private readonly subsystemIndexes: Map<string, number>
+  private readonly subsystemListeners = new Map<number, Set<(payload: Uint8Array) => void>>()
 
   private constructor(client: RpcClient, identity: DeviceIdentity, subsystemIndexes: Map<string, number>) {
     this.client = client
     this.studio = new StudioApi(client)
     this.identity = identity
     this.subsystemIndexes = subsystemIndexes
+    client.onNotification(({ subsystem }) => {
+      if (subsystem.case !== 'custom' || subsystem.value.notificationType.case !== 'customNotification') return
+      const { subsystemIndex, payload } = subsystem.value.notificationType.value
+      for (const listener of this.subsystemListeners.get(subsystemIndex) ?? []) listener(payload)
+    })
   }
 
   static async open(transport: Transport, options?: RpcClientOptions): Promise<DeviceSession> {
@@ -50,10 +62,25 @@ export class DeviceSession {
     return [...this.subsystemIndexes.keys()]
   }
 
+  /** Null when the firmware was built without that subsystem. */
+  subsystem(identifier: string): SubsystemChannel | null {
+    const index = this.subsystemIndexes.get(identifier)
+    if (index === undefined) return null
+    return {
+      call: (payload) => this.studio.callCustom(index, payload),
+      onNotification: (listener) => {
+        const listeners = this.subsystemListeners.get(index) ?? new Set()
+        this.subsystemListeners.set(index, listeners)
+        listeners.add(listener)
+        return () => listeners.delete(listener)
+      },
+    }
+  }
+
   /** Null when the firmware was built without the runtime sensor rotate module. */
   get rsr(): RsrApi | null {
-    const index = this.subsystemIndexes.get(RSR_IDENTIFIER)
-    return index === undefined ? null : new RsrApi((payload) => this.studio.callCustom(index, payload))
+    const channel = this.subsystem(RSR_IDENTIFIER)
+    return channel ? new RsrApi(channel.call) : null
   }
 
   close(): Promise<void> {

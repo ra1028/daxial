@@ -7,16 +7,37 @@ import type { Transport } from '../rpc/transport'
 import type { RsrBindingTarget } from '../subsystems/rsr'
 
 export interface ConnectedKeyboard extends KeyboardModel {
+  /** Identifiers of the custom subsystems this firmware carries; a feature screen exists per identifier. */
+  subsystems: string[]
   /** Edits held in RAM that a power cycle would lose. */
   unsaved: boolean
+}
+
+/** How a feature screen's RAM-only edits join the shared Save and Discard. */
+export interface PendingChanges {
+  save(session: DeviceSession): Promise<void>
+  discard(session: DeviceSession): Promise<void>
 }
 
 export interface StoreState {
   phase: 'disconnected' | 'connecting' | 'connected'
   keyboard: ConnectedKeyboard | null
+  /** A feature screen holds RAM-only edits; counts as unsaved alongside `keyboard.unsaved`. */
+  pendingFeatures: boolean
+  /** Bumped after a save or discard, so feature screens know to read their data again. */
+  revision: number
   /** A request to the keyboard is in flight. */
   busy: boolean
   error: string | null
+}
+
+const DISCONNECTED: StoreState = {
+  phase: 'disconnected',
+  keyboard: null,
+  pendingFeatures: false,
+  revision: 0,
+  busy: false,
+  error: null,
 }
 
 const namesOf = (keymap: Keymap) => new Map(keymap.layers.map((layer) => [layer.id, layer.name]))
@@ -29,7 +50,8 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
  * keyboard confirmed.
  */
 export class KeyboardStore {
-  private state: StoreState = { phase: 'disconnected', keyboard: null, busy: false, error: null }
+  private state: StoreState = { ...DISCONNECTED }
+  private readonly pending = new Map<string, PendingChanges>()
   private session: DeviceSession | null = null
   /** Bumped by every connect and disconnect, so a connect that was overtaken can tell and back out. */
   private generation = 0
@@ -63,17 +85,17 @@ export class KeyboardStore {
       opened.client.onClose(() => {
         if (this.session !== opened) return
         this.session = null
-        this.update({ phase: 'disconnected', keyboard: null, busy: false, error: 'The keyboard disconnected.' })
+        this.reset('The keyboard disconnected.')
       })
       const model = await loadKeyboard(opened)
       const unsaved = await opened.studio.checkUnsavedChanges()
       if (generation !== this.generation) return void (await opened.close())
       this.session = opened
       this.savedLayerNames = namesOf(model.keymap)
-      this.update({ phase: 'connected', keyboard: { ...model, unsaved } })
+      this.update({ phase: 'connected', keyboard: { ...model, unsaved, subsystems: opened.subsystemIdentifiers } })
     } catch (error) {
       await session?.close()
-      if (generation === this.generation) this.update({ phase: 'disconnected', keyboard: null, error: message(error) })
+      if (generation === this.generation) this.reset(message(error))
     }
   }
 
@@ -81,7 +103,7 @@ export class KeyboardStore {
     this.generation++
     const { session } = this
     this.session = null
-    this.update({ phase: 'disconnected', keyboard: null, busy: false, error: null })
+    this.reset(null)
     await session?.close()
   }
 
@@ -114,11 +136,27 @@ export class KeyboardStore {
     })
   }
 
+  /**
+   * Runs a feature screen's request in the same queue as everything else, so it shares `busy`,
+   * the error banner, and the one-request-at-a-time ordering. Resolves to undefined on failure.
+   */
+  use<T>(operation: (session: DeviceSession) => Promise<T>): Promise<T | undefined> {
+    let result: T | undefined
+    return this.run(async (session) => void (result = await operation(session))).then(() => result)
+  }
+
+  /** Call after a RAM-only write to a subsystem; cleared by the next save or discard. */
+  markPending(key: string, changes: PendingChanges): void {
+    this.pending.set(key, changes)
+    this.update({ pendingFeatures: true })
+  }
+
   saveChanges(): Promise<void> {
     return this.run(async (session, keyboard) => {
       await session.studio.saveChanges()
       this.savedLayerNames = namesOf(keyboard.keymap)
       await this.patchKeymap(session, keyboard.keymap)
+      await this.settlePending((changes) => changes.save(session))
     })
   }
 
@@ -133,6 +171,7 @@ export class KeyboardStore {
         else await session.studio.setLayerName(layer.id, saved, keyboard.keymap.maxLayerNameLength)
       }
       await this.patchKeymap(session, await session.studio.getKeymap())
+      await this.settlePending((changes) => changes.discard(session))
       if (stuck.length > 0) {
         throw new Error(
           `The firmware cannot clear a layer name once set, so ${stuck.join(', ')} stays until you save it or restart the keyboard.`,
@@ -180,6 +219,19 @@ export class KeyboardStore {
     })
     this.queue = next
     return next
+  }
+
+  private async settlePending(settle: (changes: PendingChanges) => Promise<void>): Promise<void> {
+    for (const [key, changes] of [...this.pending]) {
+      await settle(changes)
+      this.pending.delete(key)
+    }
+    this.update({ pendingFeatures: this.pending.size > 0, revision: this.state.revision + 1 })
+  }
+
+  private reset(error: string | null): void {
+    this.pending.clear()
+    this.update({ ...DISCONNECTED, error })
   }
 
   private async patchKeymap(session: DeviceSession, keymap: Keymap): Promise<void> {

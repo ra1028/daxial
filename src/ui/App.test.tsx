@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import snapshot from '../../fixtures/dax6.snapshot.json' with { type: 'json' }
 import type { Connector } from '../app/connectors'
 import { KeyboardStore } from '../app/keyboard-store'
@@ -15,6 +15,13 @@ const fake = (overrides: Partial<ReturnType<typeof fromSnapshot>> = {}): Connect
   description: 'In memory',
   open: async () => createFakeKeyboard({ ...fromSnapshot(snapshot as DeviceSnapshot), ...overrides }),
 })
+
+const bare: Connector = {
+  id: 'bare',
+  label: 'Fake keyboard',
+  description: 'No custom subsystems',
+  open: async () => createFakeKeyboard(fromSnapshot(snapshot as DeviceSnapshot), []),
+}
 
 async function connect(connector: Connector = fake()) {
   const user = userEvent.setup()
@@ -57,11 +64,11 @@ describe('App', () => {
     await user.click(screen.getByRole('button', { name: 'Esc' }))
 
     expect(await screen.findByRole('button', { name: 'Key 1: Esc' })).toBeDefined()
-    expect(await screen.findByText('Unsaved keymap changes')).toBeDefined()
+    expect(await screen.findByText('Unsaved changes')).toBeDefined()
 
     await user.click(screen.getByRole('button', { name: 'Discard' }))
     expect(await screen.findByRole('button', { name: 'Key 1: Q' })).toBeDefined()
-    expect(await screen.findByText('Keymap saved')).toBeDefined()
+    expect(await screen.findByText('All changes saved')).toBeDefined()
     expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', true)
   })
 
@@ -72,7 +79,7 @@ describe('App', () => {
     expect(await screen.findByRole('button', { name: 'Key 1: ⌘Q' })).toBeDefined()
 
     await user.click(screen.getByRole('button', { name: 'Save' }))
-    expect(await screen.findByText('Keymap saved')).toBeDefined()
+    expect(await screen.findByText('All changes saved')).toBeDefined()
     expect(screen.getByRole('button', { name: 'Key 1: ⌘Q' })).toBeDefined()
   })
 
@@ -103,7 +110,7 @@ describe('App', () => {
     expect(screen.queryByText(/Below 16 ms/)).toBeNull()
     await user.click(screen.getByRole('button', { name: 'Write to keyboard' }))
     await screen.findByRole('button', { name: /^encoder_left, Layer 2, Clockwise.*tap 30 ms/ })
-    expect(screen.getByText('Keymap saved')).toBeDefined()
+    expect(screen.getByText('All changes saved')).toBeDefined()
     expect(screen.getByRole('button', { name: 'Write to keyboard' })).toHaveProperty('disabled', true)
   })
 
@@ -134,11 +141,54 @@ describe('App', () => {
     const field = screen.getByRole('textbox', { name: 'Layer name' })
     await user.type(field, 'Symbols{Enter}')
     expect(await screen.findByRole('button', { name: 'Symbols' })).toBeDefined()
-    expect(await screen.findByText('Unsaved keymap changes')).toBeDefined()
+    expect(await screen.findByText('Unsaved changes')).toBeDefined()
 
     await user.click(screen.getByRole('button', { name: 'Save' }))
-    expect(await screen.findByText('Keymap saved')).toBeDefined()
+    expect(await screen.findByText('All changes saved')).toBeDefined()
     expect(screen.getByRole('button', { name: 'Symbols' })).toBeDefined()
+  })
+
+  it('applies a trackball setting at once and lets the shared Discard undo it', async () => {
+    const user = await connect()
+    await user.click(screen.getByRole('tab', { name: 'Trackball' }))
+    const pointer = await screen.findByRole('region', { name: 'pointer' })
+    const invertY = within(pointer).getByRole('checkbox', { name: 'Invert Y' })
+    expect(invertY).toHaveProperty('checked', false)
+    expect(within(pointer).getByRole('checkbox', { name: 'Swap X and Y' })).toHaveProperty('checked', true)
+
+    await user.click(invertY)
+    await screen.findByText('Unsaved changes')
+    expect(within(screen.getByRole('region', { name: 'pointer' })).getByRole('checkbox', { name: 'Invert Y' })).toHaveProperty('checked', true)
+
+    await user.click(screen.getByRole('button', { name: 'Discard' }))
+    await screen.findByText('All changes saved')
+    await vi.waitFor(() =>
+      expect(within(screen.getByRole('region', { name: 'pointer' })).getByRole('checkbox', { name: 'Invert Y' })).toHaveProperty('checked', false),
+    )
+  })
+
+  it('keeps a saved trackball speed and shows it as a ratio', async () => {
+    const user = await connect()
+    await user.click(screen.getByRole('tab', { name: 'Trackball' }))
+    const scroll = await screen.findByRole('region', { name: 'scroll' })
+    expect(within(scroll).getByText(/×0\.016/)).toBeDefined()
+    const divisor = within(scroll).getByRole('spinbutton', { name: 'Divide by' })
+    await user.clear(divisor)
+    await user.type(divisor, '32{Enter}')
+    await screen.findByText('Unsaved changes')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await screen.findByText('All changes saved')
+    expect(within(screen.getByRole('region', { name: 'scroll' })).getByText(/×0\.031/)).toBeDefined()
+  })
+
+  it('hides a feature screen the firmware has no subsystem for', async () => {
+    await connect(fake({ encoders: null }))
+    expect(screen.getByRole('tab', { name: 'Trackball' })).toBeDefined()
+    cleanup()
+    render(<App store={new KeyboardStore()} connectors={[bare]} />)
+    await userEvent.setup().click(screen.getByRole('button', { name: /Fake keyboard/ }))
+    await screen.findByRole('heading', { name: 'dax6' })
+    expect(screen.queryByRole('tab', { name: 'Trackball' })).toBeNull()
   })
 
   it('explains the missing encoder screen when the firmware has no runtime encoder bindings', async () => {

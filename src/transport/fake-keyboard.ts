@@ -1,7 +1,6 @@
 import { clone, create, equals, fromBinary, toBinary } from '@bufbuild/protobuf'
 import * as behaviors from '../gen/behaviors_pb.js'
 import * as core from '../gen/core_pb.js'
-import * as rsr from '../gen/cormoran/rsr/custom_pb.js'
 import * as custom from '../gen/custom_pb.js'
 import * as keymap from '../gen/keymap_pb.js'
 import { ErrorConditions, ResponseSchema as MetaResponseSchema } from '../gen/meta_pb.js'
@@ -9,9 +8,7 @@ import * as studio from '../gen/studio_pb.js'
 import type { KeyboardModel } from '../device/model'
 import { encodeFrame, FrameDecoder } from '../rpc/framing'
 import type { Transport } from '../rpc/transport'
-import { RSR_IDENTIFIER } from '../subsystems/rsr'
-
-const RSR_INDEX = 0
+import { defaultFakeSubsystems, type FakeSubsystem } from '../subsystems/fakes'
 
 const fromHex = (hex: string) => Uint8Array.from(hex.match(/../g) ?? [], (pair) => Number.parseInt(pair, 16))
 
@@ -20,19 +17,15 @@ type ResponseBody = studio.RequestResponse['subsystem']
 /**
  * An in-memory keyboard that speaks framed Studio RPC, seeded from a snapshot.
  * It mirrors the firmware's storage rules: keymap edits stay in RAM until
- * saved, encoder bindings persist on write.
+ * saved. Custom subsystems are plugged in and get the index of their position.
  */
-export function createFakeKeyboard(seed: KeyboardModel): Transport {
+export function createFakeKeyboard(seed: KeyboardModel, subsystems: FakeSubsystem[] = defaultFakeSubsystems(seed)): Transport {
   const saved = clone(keymap.KeymapSchema, seed.keymap)
   let working = clone(keymap.KeymapSchema, seed.keymap)
   // Layer names follow the firmware's separate bookkeeping: they never count as unsaved, and a discard
   // restores only names that were saved at some point, leaving a never-saved rename in place.
   const savedNames = new Map<number, string>()
   const renamed = new Set<number>()
-  const encoders = (seed.encoders ?? []).map((encoder) => ({
-    sensor: encoder.sensor,
-    layers: encoder.layers.map((layer) => clone(rsr.LayerBindingsSchema, layer)),
-  }))
   const behaviorIds = new Set(seed.behaviors.map((behavior) => behavior.id))
 
   let output!: ReadableStreamDefaultController<Uint8Array>
@@ -163,64 +156,29 @@ export function createFakeKeyboard(seed: KeyboardModel): Transport {
     }
   }
 
-  const rsrError = (message: string): rsr.Response['responseType'] => ({
-    case: 'error',
-    value: create(rsr.ErrorResponseSchema, { message }),
-  })
-
-  const setRsrBinding = (
-    request: rsr.SetLayerCwBindingRequest | rsr.SetLayerCcwBindingRequest,
-    field: 'cwBinding' | 'ccwBinding',
-  ): boolean => {
-    const layer = encoders
-      .find((encoder) => encoder.sensor.index === request.sensorIndex)
-      ?.layers.find((candidate) => candidate.layer === request.layer)
-    if (!layer || !request.binding) return false
-    layer[field] = clone(rsr.BindingSchema, request.binding)
-    return true
-  }
-
-  const handleRsr = (request: rsr.Request): rsr.Response['responseType'] => {
-    switch (request.requestType.case) {
-      case 'getSensors': {
-        const sensors = { sensors: encoders.map((encoder) => encoder.sensor) }
-        return { case: 'getSensors', value: create(rsr.GetSensorsResponseSchema, sensors) }
-      }
-      case 'getAllLayerBindings': {
-        const { sensorIndex } = request.requestType.value
-        const encoder = encoders.find((candidate) => candidate.sensor.index === sensorIndex)
-        if (!encoder) return rsrError('Invalid sensor index')
-        const bindings = { bindings: encoder.layers.map((layer) => clone(rsr.LayerBindingsSchema, layer)) }
-        return { case: 'getAllLayerBindings', value: create(rsr.GetAllLayerBindingsResponseSchema, bindings) }
-      }
-      case 'setLayerCwBinding': {
-        const success = setRsrBinding(request.requestType.value, 'cwBinding')
-        return { case: 'setLayerCwBinding', value: create(rsr.SetLayerCwBindingResponseSchema, { success }) }
-      }
-      case 'setLayerCcwBinding': {
-        const success = setRsrBinding(request.requestType.value, 'ccwBinding')
-        return { case: 'setLayerCcwBinding', value: create(rsr.SetLayerCcwBindingResponseSchema, { success }) }
-      }
-      default:
-        return rsrError('Unknown request')
-    }
+  const sendCustom = (subsystemIndex: number, payload: Uint8Array) => {
+    const notification = create(custom.NotificationSchema, {
+      notificationType: { case: 'customNotification', value: create(custom.CustomNotificationSchema, { subsystemIndex, payload }) },
+    })
+    queueMicrotask(() =>
+      send({ case: 'notification', value: create(studio.NotificationSchema, { subsystem: { case: 'custom', value: notification } }) }),
+    )
   }
 
   const handleCustom = (request: custom.Request): custom.Response['responseType'] | null => {
-    const hasRsr = seed.encoders !== null
     switch (request.requestType.case) {
       case 'listCustomSubsystems': {
-        const subsystems = hasRsr ? [{ index: RSR_INDEX, identifier: RSR_IDENTIFIER }] : []
+        const list = subsystems.map(({ identifier }, index) => ({ index, identifier }))
         return {
           case: 'listCustomSubsystems',
-          value: create(custom.ListCustomSubsystemResponseSchema, { subsystems }),
+          value: create(custom.ListCustomSubsystemResponseSchema, { subsystems: list }),
         }
       }
       case 'call': {
         const { subsystemIndex, payload } = request.requestType.value
-        if (!hasRsr || subsystemIndex !== RSR_INDEX) return null
-        const responseType = handleRsr(fromBinary(rsr.RequestSchema, payload))
-        const reply = toBinary(rsr.ResponseSchema, create(rsr.ResponseSchema, { responseType }))
+        const subsystem = subsystems[subsystemIndex]
+        if (!subsystem) return null
+        const reply = subsystem.handle(payload, (notification) => sendCustom(subsystemIndex, notification))
         return { case: 'call', value: create(custom.CallResponseSchema, { subsystemIndex, payload: reply }) }
       }
       default:
