@@ -11,6 +11,15 @@ pilot keyboard is dax6 (`wadackel/zmk-config-dax6`).
 - **Keymap edits are RAM until saved; encoder bindings hit flash on write.**
   The two must stay visibly different in the UI (immediate apply + Save/Discard
   versus a draft with an explicit "Write to keyboard").
+- **Combos and macros are RAM until saved, with exceptions the firmware
+  forces.** Creating, renaming and deleting a macro, and resetting a combo,
+  reach flash at once: the firmware erases a deleted or renamed macro's record
+  immediately, its discard leaves a never-stored macro in place, and a combo
+  reset stores the keys of every combo but not their bindings. Read the comments on
+  `RuntimeMacroApi` and `RuntimeComboApi.resetCombo` before changing a
+  `persist` flag.
+- **A combo's layer mask counts layers by position in the keymap, not by
+  layer id.** The two differ once layers have been reordered in ZMK Studio.
 - **No per-keyboard branches in `src/`.** Name, serial, layout, behaviors and
   custom subsystems all come from the connected keyboard. A custom subsystem
   is addressed by identifier; its index differs per build and is resolved in

@@ -7,7 +7,9 @@ connected keyboard and applies changes live, without a firmware rebuild.
 
 - Firmware built with ZMK Studio enabled. Encoder bindings additionally need
   the `cormoran/zmk` fork (custom Studio RPC) and
-  `zmk-behavior-runtime-sensor-rotate`.
+  `zmk-behavior-runtime-sensor-rotate`. The Trackball, Combos and Macros
+  screens appear when the firmware carries `zmk-module-runtime-input-processor`,
+  `zmk-feature-runtime-combo` and `zmk-feature-runtime-macro`.
 - A Chromium-based browser (Web Serial).
 - Node and pnpm as pinned in `.mise.toml`.
 
