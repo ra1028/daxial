@@ -19,8 +19,14 @@ export function useDeviceData<T>(
   }, [store, load])
 
   useEffect(() => {
-    void reload()
-  }, [reload, revision])
+    let stale = false
+    void store.use(load).then((next) => {
+      if (!stale && next !== undefined) setData(next)
+    })
+    return () => {
+      stale = true
+    }
+  }, [store, load, revision])
 
   return { data, reload }
 }
