@@ -189,6 +189,167 @@ describe('App', () => {
     await userEvent.setup().click(screen.getByRole('button', { name: /Fake keyboard/ }))
     await screen.findByRole('heading', { name: 'dax6' })
     expect(screen.queryByRole('tab', { name: 'Trackball' })).toBeNull()
+    expect(screen.queryByRole('tab', { name: 'Combos' })).toBeNull()
+    expect(screen.queryByRole('tab', { name: 'Macros' })).toBeNull()
+  })
+
+  it('lists the firmware default combos and keeps a saved change to one', async () => {
+    const user = await connect()
+    await user.click(screen.getByRole('tab', { name: 'Combos' }))
+    const slots = await screen.findByRole('navigation', { name: 'Combo slots' })
+    expect(within(slots).getAllByRole('button')).toHaveLength(8)
+    expect(within(slots).getByRole('button', { name: 'Combo slot 0: to_device, default' }).textContent).toContain('0 + 29 → Layer 7 MO · Layer 0, Layer 1')
+    expect(within(slots).getByRole('button', { name: 'Combo slot 4: empty' })).toBeDefined()
+
+    const editor = screen.getByRole('region', { name: 'Combo slot 0' })
+    expect(within(editor).getByRole('button', { name: /^Key 29:/ }).getAttribute('aria-pressed')).toBe('true')
+    expect(within(editor).getByRole('checkbox', { name: 'Layer 1' })).toHaveProperty('checked', true)
+    expect(within(editor).getByRole('checkbox', { name: 'Layer 2' })).toHaveProperty('checked', false)
+
+    await user.click(within(editor).getByRole('button', { name: /^Key 28:/ }))
+    await screen.findByText('Unsaved changes')
+    await screen.findByRole('button', { name: 'Combo slot 0: to_device, overridden' })
+    const name = screen.getByRole('textbox', { name: 'Name' })
+    await user.clear(name)
+    await user.type(name, 'device{Enter}')
+    await screen.findByRole('button', { name: 'Combo slot 0: device, overridden' })
+
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await screen.findByText('All changes saved')
+    await vi.waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Combo slot 0: device, overridden' }).textContent).toContain('0 + 29 + 28'),
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Reset to firmware default' }))
+    await screen.findByRole('button', { name: 'Combo slot 0: to_device, default' })
+    expect(screen.getByText('All changes saved')).toBeDefined()
+  })
+
+  it('applies combo settings at once and lets the shared Discard undo them', async () => {
+    const user = await connect()
+    await user.click(screen.getByRole('tab', { name: 'Combos' }))
+    const editor = await screen.findByRole('region', { name: 'Combo slot 0' })
+    const inherit = within(editor).getByRole('checkbox', { name: /^Timeout: use the setting for all combos \(50 ms\)/ })
+    expect(inherit).toHaveProperty('checked', true)
+
+    await user.click(inherit)
+    const timeout = await screen.findByRole('spinbutton', { name: 'Timeout for this combo (ms)' })
+    expect(timeout).toHaveProperty('value', '50')
+    await user.click(screen.getByRole('checkbox', { name: 'Layer 2' }))
+    await vi.waitFor(() => expect(screen.getByRole('checkbox', { name: 'Layer 2' })).toHaveProperty('checked', true))
+    await user.click(screen.getByRole('button', { name: 'Delete' }))
+    await screen.findByRole('button', { name: 'Combo slot 0: to_device, overridden, off' })
+    expect(screen.getByText('Unsaved changes')).toBeDefined()
+
+    const global = screen.getByRole('spinbutton', { name: 'Timeout (ms)' })
+    await user.clear(global)
+    await user.type(global, '80{Enter}')
+    await vi.waitFor(() => expect(screen.getByRole('spinbutton', { name: 'Timeout (ms)' })).toHaveProperty('value', '80'))
+
+    await user.click(screen.getByRole('button', { name: 'Discard' }))
+    await screen.findByText('All changes saved')
+    await screen.findByRole('button', { name: 'Combo slot 0: to_device, default' })
+    expect(screen.getByRole('checkbox', { name: 'Layer 2' })).toHaveProperty('checked', false)
+    expect(screen.getByRole('spinbutton', { name: 'Timeout (ms)' })).toHaveProperty('value', '50')
+    expect(screen.queryByRole('spinbutton', { name: 'Timeout for this combo (ms)' })).toBeNull()
+  })
+
+  it('adds a combo in an empty slot once two keys are picked', async () => {
+    const user = await connect()
+    await user.click(screen.getByRole('tab', { name: 'Combos' }))
+    await user.click(await screen.findByRole('button', { name: 'Combo slot 4: empty' }))
+    const editor = screen.getByRole('region', { name: 'Combo slot 4' })
+    const add = within(editor).getByRole('button', { name: 'Add combo' })
+    expect(add).toHaveProperty('disabled', true)
+
+    await user.click(within(editor).getByRole('button', { name: /^Key 1:/ }))
+    expect(add).toHaveProperty('disabled', true)
+    expect(screen.getByText('All changes saved')).toBeDefined()
+    await user.click(within(editor).getByRole('button', { name: /^Key 2:/ }))
+    await user.selectOptions(within(editor).getByRole('combobox', { name: 'Behavior' }), 'Toggle Layer')
+    await user.click(add)
+
+    const row = await screen.findByRole('button', { name: 'Combo slot 4: unnamed, runtime' })
+    expect(row.textContent).toContain('1 + 2 → Layer 0 TG · all layers')
+    expect(screen.getByText('Unsaved changes')).toBeDefined()
+  })
+
+  it('creates a macro at once, then holds its steps until saved', async () => {
+    const user = await connect()
+    await user.click(screen.getByRole('tab', { name: 'Macros' }))
+    await screen.findByText('No macros yet.')
+    expect(screen.getByText('Storage 0 / 1024 B')).toBeDefined()
+
+    await user.type(screen.getByRole('textbox', { name: 'New macro' }), 'hello{Enter}')
+    const editor = await screen.findByRole('region', { name: 'Macro hello' })
+    expect(within(editor).getByLabelText('Slot 0')).toBeDefined()
+    expect(within(editor).getByText(/with 0 as its parameter/)).toBeDefined()
+    expect(screen.getByText('All changes saved')).toBeDefined()
+
+    await user.click(screen.getByRole('button', { name: 'Add text' }))
+    await user.type(await screen.findByRole('textbox', { name: 'Text to type' }), 'Hi there{Enter}')
+    await screen.findByText('Type “Hi there”')
+    await user.click(screen.getByRole('button', { name: 'Add wait' }))
+    await user.click(screen.getByRole('button', { name: 'Add key step' }))
+    await vi.waitFor(() => expect(within(screen.getByRole('list', { name: 'Steps' })).getAllByRole('listitem')).toHaveLength(3))
+    expect(screen.getByText('Unsaved changes')).toBeDefined()
+    expect(screen.getByRole('button', { name: /^Macro hello, slot 0, .*unsaved$/ })).toBeDefined()
+
+    await user.click(screen.getByRole('button', { name: 'Move step 3 up' }))
+    await user.click(screen.getByRole('button', { name: 'Remove step 1' }))
+    const texts = () => within(screen.getByRole('list', { name: 'Steps' })).getAllByRole('listitem').map((item) => item.textContent)
+    await vi.waitFor(() => expect(texts()).toHaveLength(2))
+    expect(texts()[0]).toContain('Tap A')
+    expect(texts()[1]).toContain('Wait 100 ms')
+
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await screen.findByText('All changes saved')
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: /^Macro hello, slot 0, \d+ bytes$/ })).toBeDefined())
+    expect(texts()).toHaveLength(2)
+  })
+
+  it('drops unsaved macro steps on discard and moves a renamed macro to a new slot', async () => {
+    const user = await connect()
+    await user.click(screen.getByRole('tab', { name: 'Macros' }))
+    await user.type(await screen.findByRole('textbox', { name: 'New macro' }), 'm{Enter}')
+    await screen.findByRole('region', { name: 'Macro m' })
+    await user.click(screen.getByRole('button', { name: 'Add wait' }))
+    await screen.findByText('Wait 100 ms')
+    const tap = screen.getByRole('spinbutton', { name: 'Tap time (ms)' })
+    await user.clear(tap)
+    await user.type(tap, '45{Enter}')
+    await screen.findByText('Unsaved changes')
+
+    await user.click(screen.getByRole('button', { name: 'Discard' }))
+    await screen.findByText('All changes saved')
+    await vi.waitFor(() => expect(screen.queryByText('Wait 100 ms')).toBeNull())
+    expect(screen.getByRole('spinbutton', { name: 'Tap time (ms)' })).toHaveProperty('value', '30')
+
+    const name = screen.getByRole('textbox', { name: 'Name' })
+    await user.clear(name)
+    await user.type(name, 'renamed{Enter}')
+    const editor = await screen.findByRole('region', { name: 'Macro renamed' })
+    expect(within(editor).getByLabelText('Slot 1')).toBeDefined()
+
+    await user.click(within(editor).getByRole('button', { name: 'Delete' }))
+    await user.click(screen.getByRole('button', { name: 'Delete for good' }))
+    await screen.findByText('No macros yet.')
+    expect(screen.getByText('All changes saved')).toBeDefined()
+  })
+
+  it('shows the firmware error when a macro name is refused', async () => {
+    const user = await connect()
+    await user.click(screen.getByRole('tab', { name: 'Macros' }))
+    const field = await screen.findByRole('textbox', { name: 'New macro' })
+    await user.type(field, 'x'.repeat(25))
+    expect(screen.getByRole('button', { name: 'Create' })).toHaveProperty('disabled', true)
+    expect(screen.getByText('Too long: at most 24 bytes.')).toBeDefined()
+
+    await user.clear(field)
+    await user.type(field, 'twin{Enter}')
+    await screen.findByRole('region', { name: 'Macro twin' })
+    await user.type(screen.getByRole('textbox', { name: 'New macro' }), 'twin{Enter}')
+    expect((await screen.findByRole('alert')).textContent).toContain('A macro with that name already exists')
   })
 
   it('explains the missing encoder screen when the firmware has no runtime encoder bindings', async () => {

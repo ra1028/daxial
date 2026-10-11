@@ -1,8 +1,12 @@
 import { useState } from 'react'
 import type { ConnectedKeyboard, KeyboardStore } from '../app/keyboard-store'
-import { EncodersTab } from './EncodersTab'
 import { RIP_IDENTIFIER } from '../subsystems/rip'
+import { RUNTIME_COMBO_IDENTIFIER } from '../subsystems/runtime-combo'
+import { RUNTIME_MACRO_IDENTIFIER } from '../subsystems/runtime-macro'
+import { CombosTab } from './CombosTab'
+import { EncodersTab } from './EncodersTab'
 import { KeymapTab } from './KeymapTab'
+import { MacrosTab } from './MacrosTab'
 import { TrackballTab } from './TrackballTab'
 
 interface Props {
@@ -19,6 +23,8 @@ const SCREENS = [
   { name: 'Keymap', subsystem: null },
   { name: 'Encoders', subsystem: null },
   { name: 'Trackball', subsystem: RIP_IDENTIFIER },
+  { name: 'Combos', subsystem: RUNTIME_COMBO_IDENTIFIER },
+  { name: 'Macros', subsystem: RUNTIME_MACRO_IDENTIFIER },
 ] as const
 type Tab = (typeof SCREENS)[number]['name']
 
@@ -95,6 +101,8 @@ export function Workspace({ keyboard, store, busy, error, pendingFeatures, revis
         {tab === 'Keymap' && <KeymapTab keyboard={keyboard} store={store} busy={busy} />}
         {tab === 'Encoders' && <EncodersTab keyboard={keyboard} store={store} busy={busy} />}
         {tab === 'Trackball' && <TrackballTab keyboard={keyboard} store={store} busy={busy} revision={revision} />}
+        {tab === 'Combos' && <CombosTab keyboard={keyboard} store={store} busy={busy} revision={revision} />}
+        {tab === 'Macros' && <MacrosTab keyboard={keyboard} store={store} busy={busy} revision={revision} />}
       </main>
     </div>
   )
