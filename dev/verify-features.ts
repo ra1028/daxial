@@ -81,7 +81,7 @@ await section('sensor CPI', async () => {
 await section('gestures', async () => {
   const owner = session.subsystemIndex(DAX_GESTURE_IDENTIFIER)
   if (owner === null) throw new Error('no dax_gesture subsystem')
-  const api = new DaxGestureApi(new CustomSettingsApi(channel(CUSTOM_SETTINGS_IDENTIFIER)), owner)
+  const api = new DaxGestureApi(new CustomSettingsApi(channel(CUSTOM_SETTINGS_IDENTIFIER)), owner, channel(DAX_GESTURE_IDENTIFIER))
   const config = await api.load()
   console.log('     tuning', show(config.tuning))
   for (const profile of config.profiles) console.log('     profile', show(profile))
@@ -103,6 +103,18 @@ await section('gestures', async () => {
   expect(reverted.tuning.strokeSize === config.tuning.strokeSize, 'discard did not revert the tuning')
   expect(reverted.slots[free] === null, 'discard did not free the slot')
   expect(show(reverted.slots) === show(config.slots), 'the default gestures did not come back after a discard')
+
+  // Nobody is drawing, so a capture that is cancelled must report an empty pattern.
+  const events: unknown[] = []
+  const stop = api.onEvent((event) => events.push(event))
+  await api.setEvents(true)
+  await api.beginCapture()
+  await api.cancelCapture()
+  await new Promise((resolve) => setTimeout(resolve, 500))
+  await api.setEvents(false)
+  stop()
+  console.log('     events', show(events))
+  expect(show(events) === show([{ kind: 'captureDone', pattern: [] }]), 'a cancelled capture did not report an empty pattern')
 })
 
 await section('combos', async () => {

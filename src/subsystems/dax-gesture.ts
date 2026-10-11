@@ -1,4 +1,5 @@
 import type { BindingValue } from '../keymap/params'
+import type { SubsystemChannel } from '../device/session'
 import { CustomSettingsError, type CustomSettingsApi } from './custom-settings'
 
 /**
@@ -77,6 +78,54 @@ const SLOT_SIZE = 15
 /** A one-byte slot: removed, the firmware default included. */
 const SLOT_DELETED = 0xfe
 
+/** What the firmware reports while recognizing (after `setEvents(true)`) or capturing. */
+export type GestureEvent =
+  | { kind: 'stroke'; profile: number; pattern: GestureDirection[] }
+  | { kind: 'fired'; profile: number; slot: number }
+  | { kind: 'captureStroke'; pattern: GestureDirection[] }
+  /** The capture ended by itself; the pattern is empty when nothing was drawn. */
+  | { kind: 'captureDone'; pattern: GestureDirection[] }
+
+const REQUEST = { setEvents: 0x01, captureBegin: 0x02, captureCancel: 0x03 } as const
+const EVENT = { stroke: 0x01, fired: 0x02, captureStroke: 0x03, captureDone: 0x04 } as const
+
+/** Four bits a stroke, first stroke lowest; null when a stroke is not a direction. */
+export function unpackPattern(packed: number): GestureDirection[] | null {
+  const pattern: GestureDirection[] = []
+  for (let rest = packed; rest > 0; rest = Math.floor(rest / 16)) {
+    const direction = GESTURE_DIRECTIONS[(rest % 16) - 1]
+    if (!direction) return null
+    pattern.push(direction)
+  }
+  return pattern
+}
+
+export const packPattern = (pattern: GestureDirection[]) =>
+  pattern.reduce((packed, direction, index) => packed + (GESTURE_DIRECTIONS.indexOf(direction) + 1) * 16 ** index, 0)
+
+export function decodeGestureEvent(payload: Uint8Array): GestureEvent | null {
+  const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength)
+  const pattern = (offset: number) => (payload.length >= offset + 4 ? unpackPattern(view.getUint32(offset, true)) : null)
+  switch (payload[0]) {
+    case EVENT.stroke: {
+      const strokes = pattern(2)
+      return strokes ? { kind: 'stroke', profile: payload[1], pattern: strokes } : null
+    }
+    case EVENT.fired:
+      return payload.length >= 3 ? { kind: 'fired', profile: payload[1], slot: payload[2] } : null
+    case EVENT.captureStroke: {
+      const strokes = pattern(1)
+      return strokes ? { kind: 'captureStroke', pattern: strokes } : null
+    }
+    case EVENT.captureDone: {
+      const strokes = pattern(1)
+      return strokes ? { kind: 'captureDone', pattern: strokes } : null
+    }
+    default:
+      return null
+  }
+}
+
 export function isValidPattern(pattern: GestureDirection[]): boolean {
   return (
     pattern.length >= 1 &&
@@ -89,10 +138,7 @@ export function isValidPattern(pattern: GestureDirection[]): boolean {
 export function encodeGesture(gesture: Gesture): Uint8Array {
   const bytes = new Uint8Array(SLOT_SIZE)
   const view = new DataView(bytes.buffer)
-  const packed = gesture.pattern.reduce(
-    (pattern, direction, index) => pattern + (GESTURE_DIRECTIONS.indexOf(direction) + 1) * 16 ** index,
-    0,
-  )
+  const packed = packPattern(gesture.pattern)
   view.setUint8(0, gesture.profile)
   view.setUint32(1, packed, true)
   view.setUint16(5, gesture.binding.behaviorId, true)
@@ -105,12 +151,8 @@ export function encodeGesture(gesture: Gesture): Uint8Array {
 export function decodeGesture(bytes: Uint8Array): Gesture | null {
   if (bytes.length !== SLOT_SIZE) return null
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-  const pattern: GestureDirection[] = []
-  for (let packed = view.getUint32(1, true); packed > 0; packed = Math.floor(packed / 16)) {
-    const direction = GESTURE_DIRECTIONS[(packed % 16) - 1]
-    if (!direction) return null
-    pattern.push(direction)
-  }
+  const pattern = unpackPattern(view.getUint32(1, true))
+  if (!pattern) return null
   return {
     profile: view.getUint8(0),
     pattern,
@@ -122,9 +164,36 @@ export function decodeGesture(bytes: Uint8Array): Gesture | null {
 export class DaxGestureApi {
   private readonly settings: CustomSettingsApi
   private readonly owner: number
-  constructor(settings: CustomSettingsApi, ownerIndex: number) {
+  private readonly channel: SubsystemChannel
+  /** `channel` is the gesture subsystem's own; `ownerIndex` is its index, which its settings are filed under. */
+  constructor(settings: CustomSettingsApi, ownerIndex: number, channel: SubsystemChannel) {
     this.settings = settings
     this.owner = ownerIndex
+    this.channel = channel
+  }
+
+  /** Turns the stroke and fired events on or off. They stay on across reconnects until turned off. */
+  setEvents(enabled: boolean): Promise<void> {
+    return this.request(REQUEST.setEvents, enabled ? 1 : 0)
+  }
+
+  /**
+   * The next thing drawn is recorded instead of recognized, with the pointer held still. It ends
+   * by itself, with a `captureDone` event, once the drawing pauses or nothing is drawn for a while.
+   */
+  beginCapture(): Promise<void> {
+    return this.request(REQUEST.captureBegin)
+  }
+
+  cancelCapture(): Promise<void> {
+    return this.request(REQUEST.captureCancel)
+  }
+
+  onEvent(listener: (event: GestureEvent) => void): () => void {
+    return this.channel.onNotification((payload) => {
+      const event = decodeGestureEvent(payload)
+      if (event) listener(event)
+    })
   }
 
   async load(): Promise<GestureConfig> {
@@ -181,6 +250,11 @@ export class DaxGestureApi {
 
   discard(): Promise<void> {
     return this.settings.discard(this.owner)
+  }
+
+  private async request(...bytes: number[]): Promise<void> {
+    const response = await this.channel.call(Uint8Array.from(bytes))
+    if (response[0] !== 0) throw new GestureError('the keyboard did not accept the request')
   }
 
   private async number(key: string): Promise<number> {

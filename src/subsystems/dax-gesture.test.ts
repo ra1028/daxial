@@ -4,20 +4,32 @@ import type { SubsystemChannel } from '../device/session'
 import { type DeviceSnapshot, fromSnapshot } from '../device/snapshot'
 import { CustomSettingsApi } from './custom-settings'
 import { createFakeCustomSettings } from './custom-settings-fake'
-import { DaxGestureApi, decodeGesture, encodeGesture, type Gesture, isValidPattern } from './dax-gesture'
-import { dax6GestureSettings } from './dax-gesture-fake'
+import { DaxGestureApi, decodeGesture, encodeGesture, type Gesture, type GestureEvent, isValidPattern } from './dax-gesture'
+import { createFakeDaxGesture, dax6GestureSettings } from './dax-gesture-fake'
 
 const OWNER = 5
 
 function connect() {
   const { behaviors } = fromSnapshot(snapshot as DeviceSnapshot)
-  const fake = createFakeCustomSettings(dax6GestureSettings(behaviors), () => OWNER)
-  const channel: SubsystemChannel = {
-    call: async (payload) => fake.handle(payload, () => undefined),
+  const settings = createFakeCustomSettings(dax6GestureSettings(behaviors), () => OWNER)
+  const gesture = createFakeDaxGesture(['down', 'left'])
+  const listeners = new Set<(payload: Uint8Array) => void>()
+  const settingsChannel: SubsystemChannel = {
+    call: async (payload) => settings.handle(payload, () => undefined),
     onNotification: () => () => undefined,
   }
-  return new DaxGestureApi(new CustomSettingsApi(channel), OWNER)
+  const gestureChannel: SubsystemChannel = {
+    call: async (payload) =>
+      gesture.handle(payload, (notification) => queueMicrotask(() => listeners.forEach((listener) => listener(notification)))),
+    onNotification: (listener) => {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+  }
+  return new DaxGestureApi(new CustomSettingsApi(settingsChannel), OWNER, gestureChannel)
 }
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 const sample: Gesture = { profile: 2, pattern: ['down', 'right', 'up'], binding: { behaviorId: 7, param1: 0x8007002c, param2: 3 } }
 
@@ -99,5 +111,46 @@ describe('DaxGestureApi against the fake', () => {
     const api = connect()
     expect(() => api.setSlot(9, { ...sample, pattern: ['up', 'up'] })).toThrow('never repeats')
     await expect(api.setTuning('strokeSize', 5)).rejects.toThrow('Invalid setting value')
+  })
+
+  it('reports each captured stroke and then the finished pattern', async () => {
+    const api = connect()
+    const events: GestureEvent[] = []
+    api.onEvent((event) => events.push(event))
+    await api.beginCapture()
+    await settle()
+    expect(events).toEqual([
+      { kind: 'captureStroke', pattern: ['down'] },
+      { kind: 'captureStroke', pattern: ['down', 'left'] },
+      { kind: 'captureDone', pattern: ['down', 'left'] },
+    ])
+  })
+
+  it('ends a cancelled capture with an empty pattern', async () => {
+    const api = connect()
+    const events: GestureEvent[] = []
+    api.onEvent((event) => events.push(event))
+    await api.cancelCapture()
+    await settle()
+    expect(events).toEqual([{ kind: 'captureDone', pattern: [] }])
+  })
+
+  it('reports recognized strokes and fired gestures once events are on', async () => {
+    const api = connect()
+    const events: GestureEvent[] = []
+    const stop = api.onEvent((event) => events.push(event))
+    await api.setEvents(false)
+    await settle()
+    expect(events).toEqual([])
+    await api.setEvents(true)
+    await settle()
+    expect(events).toEqual([
+      { kind: 'stroke', profile: 1, pattern: ['left'] },
+      { kind: 'fired', profile: 1, slot: 1 },
+    ])
+    stop()
+    await api.setEvents(true)
+    await settle()
+    expect(events).toHaveLength(2)
   })
 })

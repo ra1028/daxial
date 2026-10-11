@@ -1,7 +1,6 @@
 import type { KeyboardModel } from '../device/model'
 import { createFakeCustomSettings, createFakeSettingsOwner } from './custom-settings-fake'
-import { DAX_GESTURE_IDENTIFIER } from './dax-gesture'
-import { dax6GestureSettings } from './dax-gesture-fake'
+import { createFakeDaxGesture, dax6GestureSettings } from './dax-gesture-fake'
 import { DAX_TRACKBALL_CPI_KEY, DAX_TRACKBALL_IDENTIFIER } from './dax-trackball'
 import type { FakeSubsystem } from './fake'
 import { createFakeRip } from './rip-fake'
@@ -27,7 +26,7 @@ export function defaultFakeSubsystems(seed: KeyboardModel): FakeSubsystem[] {
   ]
   subsystems.push(
     createFakeSettingsOwner(DAX_TRACKBALL_IDENTIFIER),
-    createFakeSettingsOwner(DAX_GESTURE_IDENTIFIER),
+    createFakeDaxGesture(),
     createFakeCustomSettings(settings, (owner) => subsystems.findIndex((subsystem) => subsystem.identifier === owner)),
   )
   return subsystems

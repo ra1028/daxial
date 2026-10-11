@@ -1,7 +1,8 @@
 import type { GetBehaviorDetailsResponse } from '../gen/behaviors_pb.js'
 import { KEYCODES, withModifiers } from '../keys/keycodes'
 import type { FakeSetting } from './custom-settings-fake'
-import { DAX_GESTURE_IDENTIFIER, encodeGesture, type Gesture, type GestureDirection } from './dax-gesture'
+import { DAX_GESTURE_IDENTIFIER, encodeGesture, type Gesture, type GestureDirection, packPattern } from './dax-gesture'
+import type { FakeSubsystem } from './fake'
 
 const SLOT_COUNT = 16
 const SLOT_UNSET = Uint8Array.of(0xff)
@@ -57,4 +58,35 @@ export function dax6GestureSettings(behaviors: GetBehaviorDetailsResponse[]): Fa
       own({ key: `g${index}`, defaultValue: SLOT_UNSET, seeded: defaults[index] ? encodeGesture(defaults[index]) : undefined }),
     ),
   ]
+}
+
+const u32 = (value: number) => [value & 0xff, (value >> 8) & 0xff, (value >> 16) & 0xff, (value >>> 24) & 0xff]
+
+/**
+ * The gesture subsystem's own requests. There is no trackball to draw with, so it plays a script:
+ * a capture records `drawn` at once, and turning events on reports one recognized gesture.
+ */
+export function createFakeDaxGesture(drawn: GestureDirection[] = ['up', 'right']): FakeSubsystem {
+  return {
+    identifier: DAX_GESTURE_IDENTIFIER,
+    handle: (payload, notify) => {
+      switch (payload[0]) {
+        case 0x01:
+          if (payload[1]) {
+            notify(Uint8Array.from([0x01, 1, ...u32(packPattern(['left']))]))
+            notify(Uint8Array.from([0x02, 1, 1]))
+          }
+          return Uint8Array.of(0)
+        case 0x02:
+          drawn.forEach((_, index) => notify(Uint8Array.from([0x03, ...u32(packPattern(drawn.slice(0, index + 1)))])))
+          notify(Uint8Array.from([0x04, ...u32(packPattern(drawn))]))
+          return Uint8Array.of(0)
+        case 0x03:
+          notify(Uint8Array.from([0x04, ...u32(0)]))
+          return Uint8Array.of(0)
+        default:
+          return Uint8Array.of(1)
+      }
+    },
+  }
 }

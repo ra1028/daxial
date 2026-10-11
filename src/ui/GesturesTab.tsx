@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useEffectEvent, useState } from 'react'
 import type { ConnectedKeyboard, KeyboardStore } from '../app/keyboard-store'
 import type { DeviceSession } from '../device/session'
 import { describeBinding } from '../keymap/describe'
@@ -10,6 +10,7 @@ import {
   GESTURE_DIRECTIONS,
   type Gesture,
   type GestureDirection,
+  type GestureEvent,
   type GestureProfile,
   type GestureTuning,
   isValidPattern,
@@ -28,10 +29,11 @@ interface Props {
 }
 
 const connect = (session: DeviceSession) => {
-  const channel = session.subsystem(CUSTOM_SETTINGS_IDENTIFIER)
+  const settings = session.subsystem(CUSTOM_SETTINGS_IDENTIFIER)
+  const gestures = session.subsystem(DAX_GESTURE_IDENTIFIER)
   const owner = session.subsystemIndex(DAX_GESTURE_IDENTIFIER)
-  if (!channel || owner === null) throw new Error('This keyboard has no runtime gesture settings.')
-  return new DaxGestureApi(new CustomSettingsApi(channel), owner)
+  if (!settings || !gestures || owner === null) throw new Error('This keyboard has no runtime gesture settings.')
+  return new DaxGestureApi(new CustomSettingsApi(settings), owner, gestures)
 }
 
 const loadGestures = (session: DeviceSession) => connect(session).load()
@@ -77,6 +79,64 @@ export function GesturesTab({ keyboard, store, busy, revision }: Props) {
   const { data: config, refresh } = useDeviceData(store, revision, loadGestures)
   const [profileIndex, setProfileIndex] = useState(0)
   const [slotIndex, setSlotIndex] = useState<number | null>(null)
+  const [live, setLive] = useState(false)
+  const [seen, setSeen] = useState<{ pattern: GestureDirection[]; firedSlot: number | null } | null>(null)
+  /** The gesture being redrawn on the trackball, and what has been drawn so far. */
+  const [capture, setCapture] = useState<{ index: number; gesture: Gesture; drawn: GestureDirection[] } | null>(null)
+  const write = (operation: (api: DaxGestureApi) => Promise<void>) =>
+    store.use(async (session) => {
+      const api = connect(session)
+      try {
+        await operation(api)
+        store.markPending(DAX_GESTURE_IDENTIFIER, {
+          save: (current) => connect(current).save(),
+          discard: (current) => connect(current).discard(),
+        })
+      } finally {
+        await refresh(session)
+      }
+    })
+
+  const onEvent = useEffectEvent((event: GestureEvent) => {
+    switch (event.kind) {
+      case 'stroke':
+        setSeen({ pattern: event.pattern, firedSlot: null })
+        break
+      case 'fired':
+        setSeen((previous) => ({ pattern: config?.slots[event.slot]?.pattern ?? previous?.pattern ?? [], firedSlot: event.slot }))
+        break
+      case 'captureStroke':
+        setCapture((current) => current && { ...current, drawn: event.pattern })
+        break
+      case 'captureDone':
+        if (capture && isValidPattern(event.pattern)) {
+          void write((api) => api.setSlot(capture.index, { ...capture.gesture, pattern: event.pattern }))
+        }
+        setCapture(null)
+        break
+    }
+  })
+
+  useEffect(() => {
+    let stale = false
+    let unsubscribe: (() => void) | undefined
+    void store
+      .use(async (session) => connect(session).onEvent((event) => onEvent(event)))
+      .then((stop) => {
+        if (stale) stop?.()
+        else unsubscribe = stop
+      })
+    return () => {
+      stale = true
+      unsubscribe?.()
+    }
+  }, [store])
+
+  // Leaving the screen with live view on would keep the keyboard reporting to nobody.
+  useEffect(() => {
+    if (!live) return
+    return () => void store.use((session) => connect(session).setEvents(false))
+  }, [live, store])
 
   if (!config) return <p className="p-6 text-sm text-fg-muted">Reading gesture settings…</p>
   if (config.profiles.length === 0) {
@@ -92,20 +152,6 @@ export function GesturesTab({ keyboard, store, busy, revision }: Props) {
   const selected = slotIndex === null ? null : (gestures.find((entry) => entry.index === slotIndex) ?? null)
   const freeSlot = config.slots.findIndex((gesture) => gesture === null)
 
-  const write = (operation: (api: DaxGestureApi) => Promise<void>) =>
-    store.use(async (session) => {
-      const api = connect(session)
-      try {
-        await operation(api)
-        store.markPending(DAX_GESTURE_IDENTIFIER, {
-          save: (current) => connect(current).save(),
-          discard: (current) => connect(current).discard(),
-        })
-      } finally {
-        await refresh(session)
-      }
-    })
-
   const tune = <K extends keyof GestureTuning>(setting: K, value: GestureTuning[K]) =>
     void write((api) => api.setTuning(setting, value))
 
@@ -119,6 +165,17 @@ export function GesturesTab({ keyboard, store, busy, revision }: Props) {
   }
 
   const changeGesture = (index: number, gesture: Gesture) => void write((api) => api.setSlot(index, gesture))
+
+  const toggleLive = (on: boolean) => {
+    setLive(on)
+    setSeen(null)
+    void store.use((session) => connect(session).setEvents(on))
+  }
+  const beginCapture = (index: number, gesture: Gesture) => {
+    setCapture({ index, gesture, drawn: [] })
+    void store.use((session) => connect(session).beginCapture())
+  }
+  const firedGesture = seen?.firedSlot === null || seen?.firedSlot === undefined ? null : config.slots[seen.firedSlot]
 
   return (
     <div className="flex min-h-0 flex-1">
@@ -150,6 +207,25 @@ export function GesturesTab({ keyboard, store, busy, revision }: Props) {
           <NumberField label="Ignore movement after firing (ms)" value={config.tuning.cooldownMs} min={0} max={10000} disabled={busy} onCommit={(value) => tune('cooldownMs', value)} />
           <NumberField label="Forget a half-drawn stroke after (ms)" value={config.tuning.partialMs} min={0} max={10000} disabled={busy} onCommit={(value) => tune('partialMs', value)} />
           <Toggle label="Fire without waiting when no longer gesture starts the same way" checked={config.tuning.eager} disabled={busy} onChange={(value) => tune('eager', value)} />
+        </section>
+
+        <section aria-label="Live view" className="flex flex-col gap-2 border-t border-border-subtle pt-4">
+          <h2 className={labelClass}>Live view</h2>
+          <Toggle label="Show what the keyboard recognizes" checked={live} disabled={busy} onChange={toggleLive} />
+          {live && (
+            <p role="status" className="min-h-12 rounded-md bg-ink-soft p-2 font-mono text-sm">
+              {seen ? (
+                <>
+                  <span className="text-base">{arrows(seen.pattern) || '…'}</span>
+                  <span className="block text-xs text-fg-muted">
+                    {firedGesture ? `Fired: ${describeBinding(firedGesture.binding, context).primary}` : 'No gesture fired yet'}
+                  </span>
+                </>
+              ) : (
+                <span className="text-xs text-fg-muted">Draw a gesture with its key held.</span>
+              )}
+            </p>
+          )}
         </section>
       </aside>
 
@@ -259,6 +335,31 @@ export function GesturesTab({ keyboard, store, busy, revision }: Props) {
                 >
                   Remove last stroke
                 </button>
+              </div>
+              <div className="flex items-center gap-2">
+                {capture?.index === selected.index ? (
+                  <>
+                    <span role="status" className="font-mono text-sm">
+                      Draw now, then pause: {arrows(capture.drawn) || '…'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void store.use((session) => connect(session).cancelCapture())}
+                      className={buttonClass}
+                    >
+                      Cancel
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={busy || capture !== null}
+                    onClick={() => beginCapture(selected.index, selected.gesture)}
+                    className={buttonClass}
+                  >
+                    Draw it on the trackball
+                  </button>
+                )}
               </div>
               <p className="text-xs text-fg-subtle">A stroke cannot repeat the one before it: a long stroke is still one stroke.</p>
             </fieldset>

@@ -243,6 +243,22 @@ describe('App', () => {
     await vi.waitFor(() => expect(screen.getAllByRole('button', { name: /^Gesture / })).toHaveLength(1))
   })
 
+  it('takes a pattern drawn on the trackball and shows what the keyboard recognizes', async () => {
+    const user = await connect()
+    await user.click(screen.getByRole('tab', { name: 'Gestures' }))
+    await user.click(within(await screen.findByRole('navigation', { name: 'Gesture sets' })).getByRole('button', { name: 'android' }))
+    await user.click(screen.getByRole('button', { name: /^Gesture ←: / }))
+    await user.click(within(screen.getByRole('region', { name: 'Gesture' })).getByRole('button', { name: 'Draw it on the trackball' }))
+    await screen.findByRole('button', { name: /^Gesture ↑ →: / })
+    await screen.findByText('Unsaved changes')
+    expect(within(screen.getByRole('region', { name: 'Gesture' })).getByRole('button', { name: 'Draw it on the trackball' })).toBeDefined()
+
+    await user.click(screen.getByRole('checkbox', { name: 'Show what the keyboard recognizes' }))
+    const live = within(screen.getByRole('region', { name: 'Live view' }))
+    await vi.waitFor(() => expect(live.getByRole('status').textContent).toContain('←'))
+    expect(live.getByRole('status').textContent).toContain('Fired: ⌘[')
+  })
+
   it('hides a feature screen the firmware has no subsystem for', async () => {
     await connect(fake({ encoders: null }))
     expect(screen.getByRole('tab', { name: 'Trackball' })).toBeDefined()
