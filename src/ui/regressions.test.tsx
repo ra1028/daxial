@@ -146,7 +146,12 @@ describe('found by exploratory testing', () => {
 
   it('has nothing left to save once a macro with new steps is stored by renaming it', async () => {
     const user = await connect('Macros')
+    // The thumb key of the fixture plays macro 0; a macro made first takes that number.
+    await user.type(await screen.findByRole('textbox', { name: 'New macro' }), 'held{Enter}')
+    await screen.findByRole('main', { name: 'Macro held' })
+    await user.click(screen.getByRole('button', { name: '+ New macro' }))
     await user.type(await screen.findByRole('textbox', { name: 'New macro' }), 'first{Enter}')
+    await screen.findByRole('main', { name: 'Macro first' })
     await user.click(await screen.findByRole('button', { name: 'Wait' }))
     await screen.findByText('Unsaved changes')
     const name = screen.getByRole('textbox', { name: 'Name' })
@@ -423,7 +428,12 @@ describe('found by the third exploratory pass', () => {
   })
 
   it('starts a macro behavior on a macro that exists, not on a number carried over', async () => {
-    const user = await connect('Macros')
+    const user = await connect()
+    // The thumb key of the fixture plays macro 0, and a macro keys play cannot be deleted.
+    await user.click(keys().getByRole('button', { name: /^Key 41:/ }))
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Behavior' }), 'Key Press')
+    await screen.findByText('Unsaved changes')
+    await user.click(screen.getByRole('tab', { name: 'Macros' }))
     await user.type(await screen.findByRole('textbox', { name: 'New macro' }), 'first{Enter}')
     await screen.findByRole('main', { name: 'Macro first' })
     await user.click(screen.getByRole('button', { name: '+ New macro' }))
@@ -539,3 +549,118 @@ describe('found on the real keyboard', () => {
     expect(screen.getByText('All changes saved')).toBeDefined()
   })
 })
+
+describe('an encoder turn edited but not written', () => {
+  it('holds the selection until it is written or reverted, and is still there after another screen', async () => {
+    const user = await connect('Encoders')
+    const first = () => screen.getByRole('button', { name: /^Left encoder, Layer 2, Clockwise/ })
+    const other = () => screen.getByRole('button', { name: /^Left encoder, Layer 3, Clockwise/ })
+    await user.click(first())
+    const tap = () => screen.getByRole('spinbutton', { name: 'Hold time' })
+    await user.clear(tap())
+    await user.type(tap(), '40')
+
+    await user.click(other())
+    expect(first().getAttribute('aria-pressed')).toBe('true')
+    expect(other().getAttribute('aria-pressed')).toBe('false')
+    expect(screen.getByText('Write or revert this turn first.')).toBeDefined()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Write to keyboard' }))
+
+    await user.click(screen.getByRole('tab', { name: 'Keymap' }))
+    await user.click(screen.getByRole('tab', { name: 'Encoders' }))
+    expect(tap()).toHaveProperty('value', '40')
+    expect(screen.getByText(/not written yet/)).toBeDefined()
+
+    await user.click(screen.getByRole('button', { name: 'Revert' }))
+    await user.click(other())
+    expect(other().getAttribute('aria-pressed')).toBe('true')
+    expect(screen.queryByText('Write or revert this turn first.')).toBeNull()
+  })
+})
+
+describe('a macro that keys play', () => {
+  it('takes its keys along when renamed, and cannot be deleted from under them', async () => {
+    const user = await connect('Macros')
+    await user.type(await screen.findByRole('textbox', { name: 'New macro' }), 'first{Enter}')
+    const editor = await screen.findByRole('main', { name: 'Macro first' })
+    expect(within(editor).getByRole('button', { name: 'Delete' })).toHaveProperty('disabled', true)
+    expect(within(editor).getByText('Keys still play it (1 on Layer 0). Give them something else first.')).toBeDefined()
+
+    const name = screen.getByRole('textbox', { name: 'Name' })
+    // The new macro's row takes the focus a moment after it appears; typing before that would lose it.
+    await vi.waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: /^first/ })))
+    await user.clear(name)
+    await user.type(name, 'renamed{Enter}')
+    const renamed = await screen.findByRole('main', { name: 'Macro renamed' })
+    await within(renamed).findByText('Keys that play it: 1 on Layer 0.')
+    await screen.findByText('Unsaved changes')
+    await user.click(screen.getByRole('tab', { name: 'Keymap' }))
+    expect(keys().getByRole('button', { name: /^Key 41: renamed/ })).toBeDefined()
+  })
+})
+
+describe('a copied block pasted at one key', () => {
+  it('keeps its shape where rows differ in length, and says what had no place', async () => {
+    const user = await connect()
+    // Tab, Q over Ctrl, A: two keys on each of two rows.
+    await user.click(key('Key 0: Tab'))
+    await user.keyboard('{Shift>}{ArrowRight}{ArrowDown}{ArrowLeft}{/Shift}{Meta>}c{/Meta}')
+    await user.click(key('Key 14: S'))
+    await user.keyboard('{Meta>}v{/Meta}')
+    await keys().findByRole('button', { name: 'Key 14: Tab' })
+    expect(key('Key 15: Q')).toBeDefined()
+    expect(key('Key 26: Ctrl')).toBeDefined()
+    expect(key('Key 27: A')).toBeDefined()
+
+    // From the right edge only the left column of the block has anywhere to go.
+    await user.click(key('Key 11: -'))
+    await user.keyboard('{Meta>}v{/Meta}')
+    await keys().findByRole('button', { name: 'Key 11: Tab' })
+    expect(key('Key 23: Ctrl')).toBeDefined()
+    expect(screen.getByText('2 copied keys have no key in that place from here, and were left out.')).toBeDefined()
+  })
+})
+
+describe('left open after the exploratory rounds', () => {
+  const pressedKey = () => keys().getByRole('button', { pressed: true }).getAttribute('data-key')
+  const walk = async (user: Awaited<ReturnType<typeof connect>>, arrow: string, steps: number) => {
+    const visited: (string | null)[] = []
+    for (let step = 0; step < steps; step++) {
+      await user.keyboard(arrow)
+      visited.push(pressedKey())
+    }
+    return visited
+  }
+
+  it('keeps Left and Right in the row at the two inner keys, and stops at the row end', async () => {
+    const user = await connect()
+    await user.click(document.querySelector<HTMLElement>('[data-key="29"]')!)
+    expect(await walk(user, '{ArrowRight}', 3)).toEqual(['30', '31', '32'])
+    expect(await walk(user, '{ArrowLeft}', 3)).toEqual(['31', '30', '29'])
+    // The row above passes the inner keys by: they are half a key lower and belong to the row below.
+    await user.click(document.querySelector<HTMLElement>('[data-key="17"]')!)
+    expect(await walk(user, '{ArrowRight}', 1)).toEqual(['18'])
+    await user.click(document.querySelector<HTMLElement>('[data-key="37"]')!)
+    expect(await walk(user, '{ArrowRight}', 1)).toEqual(['37'])
+    await user.click(document.querySelector<HTMLElement>('[data-key="24"]')!)
+    expect(await walk(user, '{ArrowLeft}', 1)).toEqual(['24'])
+  })
+
+  it('says what the limits of a macro are when the keyboard has no room for a step', async () => {
+    const user = await connect('Macros')
+    await user.type(await screen.findByRole('textbox', { name: 'New macro' }), 'long{Enter}')
+    await user.click(await screen.findByRole('button', { name: 'Type text' }))
+    const text = await screen.findByRole('textbox', { name: 'Text to type' })
+    await user.click(text)
+    await user.paste('a'.repeat(64))
+    await user.keyboard('{Enter}')
+    await screen.findByRole('button', { name: /^Step 1: Type “a{64}”/ })
+    await user.click(screen.getByRole('button', { name: 'Wait' }))
+    await screen.findByText(
+      'That would make the macro too long. A macro runs at most 64 actions, counting every key of a text step, and takes at most 256 bytes; all macros together take at most 1024 bytes. Shorten this macro, split it into two, or delete another one.',
+    )
+    expect(screen.queryByText(/Macro pool full/)).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Step 2/ })).toBeNull()
+  })
+})
+
