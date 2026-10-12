@@ -23,6 +23,7 @@ interface Props {
   busy: boolean
   error: string | null
   pendingFeatures: boolean
+  reconciled: boolean
   revision: number
 }
 
@@ -41,7 +42,7 @@ type Overlay = 'commands' | 'shortcuts' | 'leaving' | null
 const isTyping = (target: EventTarget | null) =>
   target instanceof HTMLInputElement || target instanceof HTMLSelectElement || target instanceof HTMLTextAreaElement
 
-export function Workspace({ keyboard, store, busy, error, pendingFeatures, revision }: Props) {
+export function Workspace({ keyboard, store, busy, error, pendingFeatures, reconciled, revision }: Props) {
   const [tab, setTab] = useState<Tab>('Keymap')
   const [overlay, setOverlay] = useState<Overlay>(null)
   const returnFocus = useRef<HTMLElement | null>(null)
@@ -53,7 +54,18 @@ export function Workspace({ keyboard, store, busy, error, pendingFeatures, revis
     (screen) => screen.name,
   )
   const unsaved = keyboard.unsaved || pendingFeatures
-  const canSave = unsaved && !busy
+  // Save and Discard are offered whenever the keyboard is free, not only when something is known to
+  // be unsaved: edits left by an earlier visit are on the keyboard without the app hearing of them,
+  // and Discard is the way to drop them.
+  const canSave = !busy
+
+  // Unsaved edits stay on the keyboard until it restarts, where a reload of the page cannot reach them by name.
+  useEffect(() => {
+    if (!unsaved) return
+    const ask = (event: BeforeUnloadEvent) => event.preventDefault()
+    window.addEventListener('beforeunload', ask)
+    return () => window.removeEventListener('beforeunload', ask)
+  }, [unsaved])
 
   // A dialog takes the focus; closing it gives the focus back to where it was.
   const openOverlay = (next: Exclude<Overlay, null>) => {
@@ -69,6 +81,23 @@ export function Workspace({ keyboard, store, busy, error, pendingFeatures, revis
     window.addEventListener('keyup', restore, { once: true })
     return () => window.removeEventListener('keyup', restore)
   }, [overlay])
+
+  // A control is switched off while the keyboard answers, and the browser takes the focus from a
+  // control that is off. It gets the focus back with the answer, unless the user has moved on.
+  const lostToBusy = useRef<HTMLElement | null>(null)
+  useEffect(() => {
+    const note = (event: FocusEvent) => {
+      lostToBusy.current = event.target instanceof HTMLElement && event.target.matches(':disabled') ? event.target : null
+    }
+    document.addEventListener('focusout', note)
+    return () => document.removeEventListener('focusout', note)
+  }, [])
+  useEffect(() => {
+    if (busy) return
+    const lost = lostToBusy.current
+    lostToBusy.current = null
+    if (lost?.isConnected && document.activeElement === document.body) lost.focus()
+  }, [busy])
 
   const disconnect = () => (unsaved ? openOverlay('leaving') : void store.disconnect())
   // A failed save leaves its error on the store rather than rejecting; leaving then would hide it and lose the changes.
@@ -97,9 +126,8 @@ export function Workspace({ keyboard, store, busy, error, pendingFeatures, revis
       field?.blur()
       field?.focus()
       void store.settled().then(() => {
-        const { keyboard: current, pendingFeatures: pending, error: refused } = store.getState()
         // A write the keyboard refused must stay on show, not be followed by "saved".
-        if (refused === null && (current?.unsaved || pending)) void store.saveChanges()
+        if (store.getState().error === null) void store.saveChanges()
       })
     } else if (command && event.shiftKey && key === 'z') {
       event.preventDefault()
@@ -194,9 +222,10 @@ export function Workspace({ keyboard, store, busy, error, pendingFeatures, revis
             <span className="roomy-only">Shortcuts </span>
             <Kbd>?</Kbd>
           </button>
+          {/* Right after connecting the app cannot tell: it says nothing rather than claim all is saved. */}
           <span role="status" className={`state ${unsaved ? 'dirty' : ''}`}>
-            <i aria-hidden="true" />
-            {unsaved ? 'Unsaved changes' : 'All changes saved'}
+            {(unsaved || reconciled) && <i aria-hidden="true" />}
+            {unsaved ? 'Unsaved changes' : reconciled ? 'All changes saved' : ''}
           </span>
           <button type="button" disabled={!canSave} onClick={() => void store.discardChanges()} className="btn ghost">
             Discard
