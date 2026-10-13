@@ -202,6 +202,29 @@ describe('KeyboardStore', () => {
     expect(transport.readable.locked).toBe(false)
   })
 
+  const pendingOf = (store: KeyboardStore) => [...store.getState().pending].map(([key, parts]) => [key, [...parts]])
+
+  it('shows which part of a feature holds edits, until it is taken down or the keyboard is let go', async () => {
+    const { store } = await connected()
+    store.markPending('x', 'a')
+    expect(pendingOf(store)).toEqual([['x', ['a']]])
+    store.clearPending('x', 'a')
+    expect(pendingOf(store)).toEqual([])
+    expect(store.getState().pendingFeatures).toBe(false)
+    store.markPending('x', 'a')
+    await store.disconnect()
+    expect(pendingOf(store)).toEqual([])
+  })
+
+  it('takes one part of a feature down and still shows the other', async () => {
+    const { store } = await connected()
+    store.markPending('x', 'a')
+    store.markPending('x', 'b')
+    store.clearPending('x', 'a')
+    expect(pendingOf(store)).toEqual([['x', ['b']]])
+    expect(store.getState().pendingFeatures).toBe(true)
+  })
+
   it('clears everything on a requested disconnect', async () => {
     const { store } = await connected()
     await store.disconnect()
