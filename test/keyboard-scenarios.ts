@@ -1,14 +1,38 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { comboApi, FEATURE_CHANGES, FEATURE_RELEASE, gestureApi, macroApi, sensorSettings, trackballApi } from '../src/app/features'
 import { type KeyboardModel, loadKeyboard } from '../src/device/model'
 import { DeviceSession } from '../src/device/session'
 import { StudioRequestError } from '../src/rpc/studio'
 import type { Transport } from '../src/rpc/transport'
+import { CUSTOM_SETTINGS_IDENTIFIER } from '../src/subsystems/custom-settings'
+import { DAX_GESTURE_IDENTIFIER, type GestureConfig, type GestureDirection } from '../src/subsystems/dax-gesture'
+import { DAX_TRACKBALL_CPI_KEY, DAX_TRACKBALL_IDENTIFIER } from '../src/subsystems/dax-trackball'
+import { RIP_IDENTIFIER } from '../src/subsystems/rip'
+import { RSR_IDENTIFIER } from '../src/subsystems/rsr'
+import { comboConfigOf, isEmptyCombo, RUNTIME_COMBO_IDENTIFIER } from '../src/subsystems/runtime-combo'
+import { RUNTIME_MACRO_IDENTIFIER } from '../src/subsystems/runtime-macro'
 
 export interface ScenarioOptions {
   open(): Promise<Transport>
   /** Saving the keymap and setting an encoder binding write to flash; real hardware opts in. */
   flashWrites: boolean
+  /**
+   * Identifiers of the custom subsystems the keyboard is known to carry. A missing subsystem named
+   * here fails its scenarios; any other missing one skips them, and a skip is easy to overlook.
+   */
+  requiredSubsystems: readonly string[]
 }
+
+/** Every custom subsystem the scenarios cover. */
+export const FEATURE_SUBSYSTEMS = [
+  RSR_IDENTIFIER,
+  RIP_IDENTIFIER,
+  CUSTOM_SETTINGS_IDENTIFIER,
+  DAX_TRACKBALL_IDENTIFIER,
+  DAX_GESTURE_IDENTIFIER,
+  RUNTIME_COMBO_IDENTIFIER,
+  RUNTIME_MACRO_IDENTIFIER,
+] as const
 
 const until = async (condition: () => boolean, timeoutMs = 2000) => {
   const deadline = Date.now() + timeoutMs
@@ -16,7 +40,7 @@ const until = async (condition: () => boolean, timeoutMs = 2000) => {
 }
 
 /** The contract the app relies on, checked identically against the fake keyboard and real hardware. */
-export function describeKeyboard(name: string, { open, flashWrites }: ScenarioOptions): void {
+export function describeKeyboard(name: string, { open, flashWrites, requiredSubsystems }: ScenarioOptions): void {
   describe(name, () => {
     let session: DeviceSession
     let model: KeyboardModel
@@ -25,14 +49,69 @@ export function describeKeyboard(name: string, { open, flashWrites }: ScenarioOp
     beforeAll(async () => {
       session = await DeviceSession.open(await open())
       session.studio.onUnsavedChanged((unsaved) => unsavedNotifications.push(unsaved))
+      // An earlier visit, or one that was cut short, may have left edits in RAM or events turned on.
+      await releaseFeatures()
       await session.studio.discardChanges()
+      const failed = await discardFeatures()
+      if (failed.length > 0) throw new AggregateError(failed, 'a feature would not discard what an earlier visit left')
       model = await loadKeyboard(session)
     })
 
     afterAll(async () => {
-      await session?.studio.discardChanges().catch(() => undefined)
-      await session?.close()
+      if (!session) return
+      await session.studio.discardChanges().catch(() => undefined)
+      await discardFeatures()
+      await releaseFeatures()
+      await session.close()
     })
+
+    /** Every feature gets its turn, whatever an earlier one did; the failures are the result. */
+    const discardFeatures = async (): Promise<unknown[]> => {
+      const failed: unknown[] = []
+      for (const identifier of session.subsystemIdentifiers) {
+        if (!Object.hasOwn(FEATURE_CHANGES, identifier)) continue
+        try {
+          await FEATURE_CHANGES[identifier].discard(session)
+        } catch (error) {
+          failed.push(error)
+        }
+      }
+      return failed
+    }
+
+    /**
+     * What the app sends before it lets go of the port. A keyboard left reporting gestures fills its
+     * transmit buffer once nothing reads the port, and then stops altogether.
+     */
+    const releaseFeatures = async () => {
+      for (const identifier of session.subsystemIdentifiers) {
+        if (Object.hasOwn(FEATURE_RELEASE, identifier)) await FEATURE_RELEASE[identifier](session).catch(() => undefined)
+      }
+    }
+
+    /** Skips the scenario when the keyboard lacks a subsystem named here, or fails it when that subsystem was promised. */
+    const need = (skip: () => never, ...identifiers: string[]) => {
+      const missing = identifiers.filter((identifier) => !session.subsystemIdentifiers.includes(identifier))
+      const promised = missing.filter((identifier) => requiredSubsystems.includes(identifier))
+      if (promised.length > 0) throw new Error(`the keyboard does not carry ${promised.join(', ')}`)
+      if (missing.length > 0) skip()
+    }
+
+    /**
+     * The firmware writes its default gestures back from a work item after a discard, so a read
+     * straight after one can find slots empty. This reads until `settled` holds, or gives up and
+     * returns what it last read for the caller's assertion to judge.
+     */
+    const loadGestures = async (settled: (config: GestureConfig) => boolean): Promise<GestureConfig> => {
+      const api = gestureApi(session)
+      const deadline = Date.now() + 2000
+      for (;;) {
+        const config = await api.load()
+        if (settled(config) || Date.now() >= deadline) return config
+        await new Promise((resolve) => setTimeout(resolve, 50))
+      }
+    }
+    const hasGestures = (config: GestureConfig) => config.slots.some((gesture) => gesture !== null)
 
     const pickKey = () => {
       const layer = model.keymap.layers[0]
@@ -130,9 +209,9 @@ export function describeKeyboard(name: string, { open, flashWrites }: ScenarioOp
       expect(await bindingAt(layerId, keyPosition)).toMatchObject({ behaviorId: original.behaviorId })
     })
 
-    it('lists encoders with a binding pair for every layer', async () => {
-      const { rsr } = session
-      if (!rsr) return
+    it('lists encoders with a binding pair for every layer', async ({ skip }) => {
+      need(skip, RSR_IDENTIFIER)
+      const rsr = session.rsr!
       const layerIds = model.keymap.layers.map((layer) => layer.id).sort()
       const sensors = await rsr.getSensors()
       expect(sensors.length).toBeGreaterThan(0)
@@ -146,9 +225,9 @@ export function describeKeyboard(name: string, { open, flashWrites }: ScenarioOp
       }
     })
 
-    it.runIf(flashWrites)('stores an encoder binding per layer and direction', async () => {
-      const { rsr } = session
-      if (!rsr) return
+    it.runIf(flashWrites)('stores an encoder binding per layer and direction', async ({ skip }) => {
+      need(skip, RSR_IDENTIFIER)
+      const rsr = session.rsr!
       const [sensor] = await rsr.getSensors()
       const read = async () => (await rsr.getAllLayerBindings(sensor.index)).at(-1)!
       const before = await read()
@@ -163,6 +242,166 @@ export function describeKeyboard(name: string, { open, flashWrites }: ScenarioOp
         await rsr.setBinding({ sensorIndex: sensor.index, layer: before.layer, direction: 'cw', binding: original })
       }
       expect(await read()).toEqual(before)
+    })
+
+    it('applies a trackball setting at once and reverts it on discard', async ({ skip }) => {
+      need(skip, RIP_IDENTIFIER)
+      const api = trackballApi(session)
+      const processors = await api.listProcessors()
+      expect(processors.length).toBeGreaterThan(0)
+      const [first] = processors
+      try {
+        await api.set(first.id, 'scaleMultiplier', first.scaleMultiplier + 1)
+        expect(await api.getProcessor(first.id)).toMatchObject({ scaleMultiplier: first.scaleMultiplier + 1 })
+      } finally {
+        await api.discardAll()
+      }
+      expect(await api.getProcessor(first.id)).toMatchObject({ scaleMultiplier: first.scaleMultiplier })
+    })
+
+    it('applies a sensor resolution at once, reports it as unsaved, and reverts it on discard', async ({ skip }) => {
+      need(skip, DAX_TRACKBALL_IDENTIFIER, CUSTOM_SETTINGS_IDENTIFIER)
+      const { api, owner } = sensorSettings(session)
+      const cpi = await api.getNumber(owner, DAX_TRACKBALL_CPI_KEY)
+      expect(cpi).toMatchObject({ unsaved: false, min: expect.any(Number), max: expect.any(Number) })
+      expect(cpi.value).toBeGreaterThanOrEqual(cpi.min!)
+      expect(cpi.value).toBeLessThanOrEqual(cpi.max!)
+      const next = cpi.value === cpi.min ? cpi.max! : cpi.min!
+      try {
+        await api.writeNumber(owner, DAX_TRACKBALL_CPI_KEY, next)
+        expect(await api.getNumber(owner, DAX_TRACKBALL_CPI_KEY)).toMatchObject({ value: next, unsaved: true })
+      } finally {
+        await api.discard(owner)
+      }
+      expect(await api.getNumber(owner, DAX_TRACKBALL_CPI_KEY)).toMatchObject({ value: cpi.value, unsaved: false })
+    })
+
+    it('applies gesture edits at once and puts the defaults back on discard', async ({ skip }) => {
+      need(skip, DAX_GESTURE_IDENTIFIER, CUSTOM_SETTINGS_IDENTIFIER)
+      const api = gestureApi(session)
+      const config = await loadGestures(hasGestures)
+      expect(config.profiles.length).toBeGreaterThan(0)
+      const first = config.slots.find((gesture) => gesture !== null)
+      const free = config.slots.findIndex((gesture) => gesture === null)
+      expect(first).toBeDefined()
+      expect(free).toBeGreaterThanOrEqual(0)
+      const pattern: GestureDirection[] = ['up', 'down', 'up']
+      try {
+        await api.setTuning('strokeSize', config.tuning.strokeSize + 10)
+        await api.setSlot(free, { ...first!, pattern })
+        const edited = await api.load()
+        expect(edited.tuning.strokeSize).toBe(config.tuning.strokeSize + 10)
+        expect(edited.slots[free]).toMatchObject({ pattern })
+      } finally {
+        await api.discard()
+      }
+      const same = JSON.stringify(config)
+      expect(await loadGestures((read) => JSON.stringify(read) === same)).toEqual(config)
+    })
+
+    it('ends a cancelled gesture capture with an empty pattern', async ({ skip }) => {
+      need(skip, DAX_GESTURE_IDENTIFIER, CUSTOM_SETTINGS_IDENTIFIER)
+      const api = gestureApi(session)
+      // Hardware reports only the cancel while nobody draws; the fake plays a drawn pattern first.
+      const finished: GestureDirection[][] = []
+      const stop = api.onEvent((event) => {
+        if (event.kind === 'captureDone') finished.push(event.pattern)
+      })
+      try {
+        await api.setEvents(true)
+        await api.beginCapture()
+        await api.cancelCapture()
+        await until(() => finished.at(-1)?.length === 0)
+      } finally {
+        stop()
+        await FEATURE_RELEASE[DAX_GESTURE_IDENTIFIER](session)
+      }
+      expect(finished.at(-1)).toEqual([])
+    })
+
+    it('applies the combo timeout at once and reverts it on discard', async ({ skip }) => {
+      need(skip, RUNTIME_COMBO_IDENTIFIER)
+      const api = comboApi(session)
+      const settings = await api.getGlobalSettings()
+      expect(settings.maxCombo).toBeGreaterThan(0)
+      try {
+        await api.setTimeoutMs(settings.timeoutMs + 5)
+        expect((await api.getGlobalSettings()).timeoutMs).toBe(settings.timeoutMs + 5)
+      } finally {
+        await api.discard()
+      }
+      expect((await api.getGlobalSettings()).timeoutMs).toBe(settings.timeoutMs)
+    })
+
+    it('applies a combo edit and a combo name at once and reverts both on discard', async ({ skip }) => {
+      need(skip, RUNTIME_COMBO_IDENTIFIER)
+      const api = comboApi(session)
+      const { settings, slots } = await api.listSlots()
+      expect(await api.getCombo(settings.maxCombo)).toBeNull()
+      const original = slots.find((combo) => !isEmptyCombo(combo))
+      // A keyboard with no combo at all has nothing to edit without writing one for good.
+      if (!original) return skip()
+      try {
+        await api.setCombo(original.index, { ...comboConfigOf(original), enabled: !original.enabled })
+        await api.setComboName(original.index, 'contract')
+        expect(await api.getCombo(original.index)).toMatchObject({ enabled: !original.enabled, name: 'contract' })
+        await api.discard()
+        expect(await api.getCombo(original.index)).toMatchObject({ enabled: original.enabled, name: original.name })
+      } finally {
+        // Only after the discard was judged: if it did not undo the edit, the keyboard is not left renamed.
+        await api.setCombo(original.index, comboConfigOf(original)).catch(() => undefined)
+        await api.setComboName(original.index, original.name).catch(() => undefined)
+        await api.discard()
+      }
+    })
+
+    it('applies the macro tap time at once and reverts it on discard', async ({ skip }) => {
+      need(skip, RUNTIME_MACRO_IDENTIFIER)
+      const api = macroApi(session)
+      const settings = await api.getGlobalSettings()
+      expect(settings.maxEntries).toBeGreaterThan(0)
+      try {
+        await api.setTapMs(settings.tapMs + 1)
+        expect((await api.getGlobalSettings()).tapMs).toBe(settings.tapMs + 1)
+      } finally {
+        await api.discard()
+      }
+      expect((await api.getGlobalSettings()).tapMs).toBe(settings.tapMs)
+    })
+
+    it('reads every listed macro, applies a step added to one at once, and no longer counts it as unsaved after a discard', async ({ skip }) => {
+      need(skip, RUNTIME_MACRO_IDENTIFIER)
+      const api = macroApi(session)
+      const { macros } = await api.listMacros()
+      for (const summary of macros) {
+        expect(await api.getMacro(summary.slot)).toMatchObject({ slot: summary.slot, name: summary.name, encodedSize: summary.encodedSize })
+      }
+      const [macro] = macros
+      // A keyboard with no macro at all has nothing to edit without creating one for good.
+      if (!macro) return skip()
+      const before = await api.getMacro(macro.slot)
+      const summaryOf = async () => (await api.listMacros()).macros.find((summary) => summary.slot === macro.slot)
+      try {
+        await api.appendStep(macro.slot, { step: { case: 'delay', value: { delayMs: 100 } } })
+        const edited = await api.getMacro(macro.slot)
+        expect(edited.steps).toHaveLength(before.steps.length + 1)
+        // An opcode and a one-byte varint.
+        expect(edited.encodedSize).toBe(before.encodedSize + 2)
+        expect(await summaryOf()).toMatchObject({ hasUnsavedChanges: true })
+
+        // A discard puts a stored macro's steps back and leaves one that was never stored as it is.
+        // The keyboard does not say which this one is: a macro from the firmware's defaults reports
+        // no unsaved changes once anything was discarded, stored or not.
+        await api.discard()
+        expect(await summaryOf()).toMatchObject({ hasUnsavedChanges: false })
+        expect([before, edited]).toContainEqual(await api.getMacro(macro.slot))
+      } finally {
+        // Cut back by hand, for the macro a discard left as it was.
+        await api.setStepCount(macro.slot, before.steps.length).catch(() => undefined)
+        await api.discard()
+      }
+      expect(await api.getMacro(macro.slot)).toEqual(before)
+      expect(await summaryOf()).toMatchObject({ hasUnsavedChanges: false })
     })
   })
 }
