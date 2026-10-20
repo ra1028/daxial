@@ -8,20 +8,20 @@ import { KeyboardStore } from '../app/keyboard-store'
 import { type DeviceSnapshot, fromSnapshot } from '../device/snapshot'
 import * as studio from '../gen/studio_pb.js'
 import { FrameDecoder } from '../rpc/framing'
-import { CUSTOM_SETTINGS_IDENTIFIER } from '../subsystems/custom-settings'
+import { DAX_SETTINGS_IDENTIFIER } from '../subsystems/dax-settings'
 import { defaultFakeSubsystems } from '../subsystems/fakes'
 import { createFakeKeyboard } from '../transport/fake-keyboard'
 import { App } from './App'
 
 /**
- * A connected app, and how many requests the settings registry has had so far. Reading the gestures
- * is some thirty of them, so their number says how often the gestures were read. The trackball
- * screen is left alone here: the sensor's resolution is read from the same registry.
+ * A connected app, and how many requests the settings subsystem has had so far. Reading the gestures
+ * is a few pages of its list, so their number says how often the gestures were read. The trackball
+ * screen is left alone here: the sensor's resolution is read from the same subsystem.
  */
 async function connect() {
   const model = fromSnapshot(snapshot as DeviceSnapshot)
   const subsystems = defaultFakeSubsystems(model)
-  const settings = subsystems.findIndex((subsystem) => subsystem.identifier === CUSTOM_SETTINGS_IDENTIFIER)
+  const settings = subsystems.findIndex((subsystem) => subsystem.identifier === DAX_SETTINGS_IDENTIFIER)
   const inner = createFakeKeyboard(model, subsystems)
   const decoder = new FrameDecoder()
   const forward = inner.writable.getWriter()
