@@ -251,6 +251,36 @@ describe('arrow keys outside the keymap', () => {
     expect(screen.getByRole('button', { name: /^Left encoder, Layer 1, Counterclockwise/ }).getAttribute('aria-pressed')).toBe('true')
   })
 
+  it('passes over a turn the keymap sets when moving up and down', async () => {
+    // Layer 2 binds the left encoder to a behavior the app cannot edit.
+    const model = fromSnapshot(snapshot as DeviceSnapshot)
+    model.encoders![0].layers[2] = { layer: 2 }
+    const user = userEvent.setup()
+    render(<App store={new KeyboardStore()} connectors={[{ ...fake, open: async () => createFakeKeyboard(model) }]} />)
+    await user.click(screen.getByRole('button', { name: /Fake keyboard/ }))
+    await user.click(await screen.findByRole('tab', { name: 'Encoders' }))
+    expect(screen.getAllByText('Set in the keymap')).toHaveLength(2)
+    await user.click(await screen.findByRole('button', { name: /^Left encoder, Layer 1, Clockwise/ }))
+    await user.keyboard('{ArrowDown}')
+    expect(screen.getByRole('button', { name: /^Left encoder, Layer 3, Clockwise/ }).getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('drops a refused hold time when the turn is reset, though its value did not change', async () => {
+    const user = await connect('Encoders')
+    await user.click(await screen.findByRole('button', { name: /^Left encoder, Layer 3, Clockwise/ }))
+    // Something written that leaves the hold time as it was, so the turn offers a reset.
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Behavior' }), 'Runtime Macro')
+    await screen.findByRole('button', { name: 'Reset' })
+    const hold = screen.getByRole('spinbutton', { name: 'Hold time' })
+    await user.clear(hold)
+    await user.type(hold, '5000')
+    await user.tab()
+    expect(hold).toHaveProperty('value', '5000')
+    await user.click(screen.getByRole('button', { name: 'Reset' }))
+    await vi.waitFor(() => expect(screen.getByRole('spinbutton', { name: 'Hold time' })).toHaveProperty('value', '20'))
+    expect(screen.getByRole('spinbutton', { name: 'Hold time' }).getAttribute('aria-invalid')).toBe('false')
+  })
+
   it('walks along a row of keys before leaving it', async () => {
     const user = await connect()
     await user.click(key('Key 5: T'))
@@ -432,9 +462,10 @@ describe('found by the third exploratory pass', () => {
     await user.click(await screen.findByRole('button', { name: /^Left encoder, Layer 3, Clockwise/ }))
     const hold = screen.getByRole('spinbutton', { name: 'Hold time' })
     await user.clear(hold)
-    await user.type(hold, '99999')
+    await user.type(hold, '99999{Enter}')
     expect(hold.getAttribute('aria-invalid')).toBe('true')
-    expect(screen.getByRole('button', { name: 'Write to keyboard' })).toHaveProperty('disabled', true)
+    expect(screen.queryByText('Unsaved changes')).toBeNull()
+    expect(screen.getByRole('button', { name: /^Left encoder, Layer 3, Clockwise/ }).getAttribute('aria-label')).toContain('held 20 ms')
   })
 
   it('drops a refused number when the card is reset, though its value did not change', async () => {
@@ -577,32 +608,31 @@ describe('found on the real keyboard', () => {
   })
 })
 
-describe('an encoder turn edited but not written', () => {
-  it('holds the selection until it is written or reverted, and is still there after another screen', async () => {
+describe('an encoder turn that was changed', () => {
+  it('applies at once, so another turn can be chosen, and the choice is still there after another screen', async () => {
     const user = await connect('Encoders')
     const first = () => screen.getByRole('button', { name: /^Left encoder, Layer 2, Clockwise/ })
     const other = () => screen.getByRole('button', { name: /^Left encoder, Layer 3, Clockwise/ })
     await user.click(first())
     const tap = () => screen.getByRole('spinbutton', { name: 'Hold time' })
     await user.clear(tap())
-    await user.type(tap(), '40')
+    await user.type(tap(), '40{Enter}')
+    await vi.waitFor(() => expect(first().getAttribute('aria-label')).toMatch(/held 40 ms.*not saved yet/))
 
-    await user.click(other())
-    expect(first().getAttribute('aria-pressed')).toBe('true')
-    expect(other().getAttribute('aria-pressed')).toBe('false')
-    expect(screen.getByText('Write or revert this turn first.')).toBeDefined()
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Write to keyboard' }))
-
-    await user.click(screen.getByRole('tab', { name: 'Keymap' }))
-    await user.click(screen.getByRole('tab', { name: 'Encoders' }))
-    expect(tap()).toHaveProperty('value', '40')
-    expect(screen.getByText(/not written yet/)).toBeDefined()
-
-    await user.click(screen.getByRole('button', { name: 'Revert' }))
     await user.click(other())
     expect(other().getAttribute('aria-pressed')).toBe('true')
-    expect(screen.queryByText('Write or revert this turn first.')).toBeNull()
-  })
+    await user.click(screen.getByRole('tab', { name: 'Keymap' }))
+    await user.click(screen.getByRole('tab', { name: 'Encoders' }))
+    expect(other().getAttribute('aria-pressed')).toBe('true')
+    expect(first().getAttribute('aria-label')).toMatch(/held 40 ms.*not saved yet/)
+
+    await user.click(first())
+    await user.click(screen.getByRole('button', { name: 'Reset' }))
+    await vi.waitFor(() => expect(first().getAttribute('aria-label')).toContain('held 20 ms'))
+    expect(screen.getByText('Unsaved changes')).toBeDefined()
+    await user.click(screen.getByRole('button', { name: 'Discard' }))
+    await vi.waitFor(() => expect(first().getAttribute('aria-label')).not.toContain('not saved yet'))
+  }, 15_000)
 })
 
 describe('a macro that keys play', () => {
@@ -619,7 +649,6 @@ describe('a macro that keys play', () => {
     await user.click(screen.getByRole('tab', { name: 'Encoders' }))
     await user.click(screen.getByRole('button', { name: /^Left encoder, Layer 3, Clockwise/ }))
     await user.selectOptions(screen.getByRole('combobox', { name: 'Behavior' }), 'Runtime Macro')
-    await user.click(screen.getByRole('button', { name: 'Write to keyboard' }))
     await screen.findByRole('button', { name: /^Left encoder, Layer 3, Clockwise: .*first/ })
 
     await user.click(screen.getByRole('tab', { name: 'Macros' }))
@@ -773,9 +802,8 @@ describe('what each screen puts where', () => {
     await user.click(cell(1))
     const tap = screen.getByRole('spinbutton', { name: 'Hold time' })
     await user.clear(tap)
-    await user.type(tap, '30')
-    await user.click(screen.getByRole('button', { name: 'Write to keyboard' }))
-    await screen.findByRole('button', { name: /^Left encoder, Layer 1, Clockwise.*held 30 ms$/ })
+    await user.type(tap, '30{Enter}')
+    await screen.findByRole('button', { name: /^Left encoder, Layer 1, Clockwise.*held 30 ms, not saved yet$/ })
   })
 
   it('renames a layer from its heading, so the layer list can shrink to its numbers', async () => {

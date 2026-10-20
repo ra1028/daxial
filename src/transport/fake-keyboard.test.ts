@@ -4,6 +4,7 @@ import { describeKeyboard, FEATURE_SUBSYSTEMS } from '../../test/keyboard-scenar
 import { loadKeyboard } from '../device/model'
 import { DeviceSession } from '../device/session'
 import { type DeviceSnapshot, fromSnapshot, toSnapshot } from '../device/snapshot'
+import { DAX_ENCODER_IDENTIFIER } from '../subsystems/dax-encoder'
 import { DAX_SYSTEM_IDENTIFIER, DaxSystemApi, RebootMode } from '../subsystems/dax-system'
 import { defaultFakeSubsystems } from '../subsystems/fakes'
 import { dax6MacroDefaults } from '../subsystems/dax-macro-fake'
@@ -51,7 +52,7 @@ describe('fake keyboard', () => {
 
   it('reports no encoder support when the snapshot has none', async () => {
     const session = await DeviceSession.open(createFakeKeyboard({ ...seed(), encoders: null }))
-    expect(session.rsr).toBeNull()
+    expect(session.subsystemIndex(DAX_ENCODER_IDENTIFIER)).toBeNull()
     expect((await loadKeyboard(session)).encoders).toBeNull()
     await session.close()
   })
