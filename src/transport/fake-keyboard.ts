@@ -14,12 +14,24 @@ const fromHex = (hex: string) => Uint8Array.from(hex.match(/../g) ?? [], (pair) 
 
 type ResponseBody = studio.RequestResponse['subsystem']
 
+export interface FakeDevice {
+  /** A new connection to the same keyboard, as when a port is opened again. */
+  connect(): Transport
+  /** What a power cycle does: what was not saved is gone from the keymap and from every subsystem that implements `restart`. */
+  restart(): void
+}
+
 /**
  * An in-memory keyboard that speaks framed Studio RPC, seeded from a snapshot.
  * It mirrors the firmware's storage rules: keymap edits stay in RAM until
  * saved. Custom subsystems are plugged in and get the index of their position.
  */
 export function createFakeKeyboard(seed: KeyboardModel, subsystems: FakeSubsystem[] = defaultFakeSubsystems(seed)): Transport {
+  return createFakeDevice(seed, subsystems).connect()
+}
+
+/** The keyboard behind `createFakeKeyboard`, kept so that it can be connected to again after a restart. */
+export function createFakeDevice(seed: KeyboardModel, subsystems: FakeSubsystem[] = defaultFakeSubsystems(seed)): FakeDevice {
   const saved = clone(keymap.KeymapSchema, seed.keymap)
   let working = clone(keymap.KeymapSchema, seed.keymap)
   // Layer names follow the firmware's separate bookkeeping: they never count as unsaved, and a discard
@@ -28,8 +40,8 @@ export function createFakeKeyboard(seed: KeyboardModel, subsystems: FakeSubsyste
   const renamed = new Set<number>()
   const behaviorIds = new Set(seed.behaviors.map((behavior) => behavior.id))
 
+  // The connection opened last; an earlier one is closed by then, as a real port is before it opens again.
   let output!: ReadableStreamDefaultController<Uint8Array>
-  const readable = new ReadableStream<Uint8Array>({ start: (controller) => void (output = controller) })
   const send = (type: studio.Response['type']) =>
     output.enqueue(encodeFrame(toBinary(studio.ResponseSchema, create(studio.ResponseSchema, { type }))))
 
@@ -218,26 +230,39 @@ export function createFakeKeyboard(seed: KeyboardModel, subsystems: FakeSubsyste
     }
   }
 
-  const decoder = new FrameDecoder()
-  const writable = new WritableStream<Uint8Array>({
-    write(chunk) {
-      for (const frame of decoder.push(chunk)) {
-        const request = fromBinary(studio.RequestSchema, frame)
-        const response = create(studio.RequestResponseSchema, { requestId: request.requestId, subsystem: handle(request) })
-        send({ case: 'requestResponse', value: response })
-      }
-    },
-  })
+  const connect = (): Transport => {
+    let own!: ReadableStreamDefaultController<Uint8Array>
+    const readable = new ReadableStream<Uint8Array>({ start: (controller) => void (output = own = controller) })
+    const decoder = new FrameDecoder()
+    const writable = new WritableStream<Uint8Array>({
+      write(chunk) {
+        for (const frame of decoder.push(chunk)) {
+          const request = fromBinary(studio.RequestSchema, frame)
+          const response = create(studio.RequestResponseSchema, { requestId: request.requestId, subsystem: handle(request) })
+          send({ case: 'requestResponse', value: response })
+        }
+      },
+    })
 
-  let closed = false
-  return {
-    label: `fake:${seed.identity.name}`,
-    readable,
-    writable,
-    close: async () => {
-      if (closed) return
-      closed = true
-      output.close()
-    },
+    let closed = false
+    return {
+      label: `fake:${seed.identity.name}`,
+      readable,
+      writable,
+      close: async () => {
+        if (closed) return
+        closed = true
+        own.close()
+      },
+    }
   }
+
+  const restart = () => {
+    working = clone(keymap.KeymapSchema, saved)
+    renamed.clear()
+    for (const subsystem of subsystems) subsystem.restart?.()
+  }
+  for (const subsystem of subsystems) subsystem.bindRestart?.(restart)
+
+  return { connect, restart }
 }
