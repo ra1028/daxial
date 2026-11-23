@@ -12,7 +12,7 @@ import {
   useRef,
   useState,
 } from 'react'
-import { FOCUSABLE, focusIn, REVEAL } from './drawer-focus'
+import { FOCUSABLE, focusIn, REVEAL, takesText } from './drawer-focus'
 import { FieldEpoch } from './field-epoch'
 import { CloseIcon, InspectorPanelIcon, ListPanelIcon, ResetIcon } from './icons'
 import type { LayerLabel } from './context'
@@ -53,84 +53,6 @@ export function Switch(props: { label: string; checked: boolean; disabled?: bool
       </span>
       {props.label}
     </label>
-  )
-}
-
-/**
- * A button for something Discard cannot undo. The first press only asks; the focus then sits on the
- * way out, so a second Enter keeps things as they are.
- */
-export function ConfirmButton(props: {
-  label: string
-  confirmLabel: string
-  className?: string
-  disabled?: boolean
-  /** Read with the button: what pressing it costs. */
-  description?: string
-  /** Drawn before the label on the first button only; the label still names the question. */
-  icon?: ReactNode
-  onConfirm(): void
-}) {
-  const [asking, setAsking] = useState(false)
-  const trigger = useRef<HTMLButtonElement>(null)
-  const descriptionId = useId()
-  // The two answers replace the button; when they go, the focus goes back to it rather than nowhere.
-  const answered = useRef(false)
-  useEffect(() => {
-    if (asking || !answered.current) return
-    answered.current = false
-    trigger.current?.focus()
-  }, [asking])
-  const answer = (confirmed: boolean) => {
-    answered.current = true
-    setAsking(false)
-    if (confirmed) props.onConfirm()
-  }
-  const small = props.className?.split(' ').includes('sm') ? 'sm' : ''
-  if (!asking) {
-    return (
-      <>
-        <button
-          ref={trigger}
-          type="button"
-          disabled={props.disabled}
-          title={props.description}
-          aria-describedby={props.description ? descriptionId : undefined}
-          onClick={() => setAsking(true)}
-          className={props.className ?? 'btn danger'}
-        >
-          {props.icon}
-          {props.label}
-        </button>
-        {props.description && (
-          <span id={descriptionId} className="sr-only">
-            {props.description}
-          </span>
-        )}
-      </>
-    )
-  }
-  return (
-    <span
-      className="hstack flex-wrap justify-end"
-      role="group"
-      aria-label={`${props.label}?`}
-      onKeyDown={(event) => {
-        if (event.key !== 'Escape') return
-        // This Escape is the answer; a drawer around the button stays open.
-        event.preventDefault()
-        answer(false)
-      }}
-      // Working elsewhere is an answer too: the question does not stay armed behind the user's back.
-      onBlur={(event) => !event.currentTarget.contains(event.relatedTarget) && setAsking(false)}
-    >
-      <button type="button" disabled={props.disabled} onClick={() => answer(true)} className={`btn danger ${small}`}>
-        {props.confirmLabel}
-      </button>
-      <button type="button" autoFocus onClick={() => answer(false)} className={`btn ${small}`}>
-        Keep
-      </button>
-    </span>
   )
 }
 
@@ -504,12 +426,6 @@ function inertAround(root: Element, keep: Element | null): Element[] {
   return [...root.children].flatMap((child) => inertAround(child, keep))
 }
 
-/** A text box keeps Escape for itself: it puts the real value back. */
-const takesText = (target: EventTarget | null) =>
-  target instanceof HTMLTextAreaElement ||
-  target instanceof HTMLSelectElement ||
-  (target instanceof HTMLInputElement && !['checkbox', 'radio', 'range', 'button'].includes(target.type))
-
 /**
  * A panel laid over the main area is a drawer: the main area under it is inert, and Escape or a click
  * there only closes it. Opening moves the focus into it; closing gives the focus back to what had it.
@@ -619,8 +535,8 @@ function useDrawer({ close, show }: { close(side: Side): void; show(side: Side |
     window.addEventListener('keydown', release, true)
     window.addEventListener('blur', release)
     window.addEventListener('resize', resized)
-    // On the document, so a control inside the drawer that used Escape (it prevents the default) is
-    // heard first, and the screen's window listeners after: the keymap's selection waits its turn.
+    // On the document, so the screen's window listeners hear Escape after it: the keymap's selection
+    // waits its turn.
     document.addEventListener('keydown', escape)
     const reveal = (event: Event) => onReveal(event)
     body.addEventListener(REVEAL, reveal)
