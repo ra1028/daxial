@@ -7,6 +7,14 @@ export interface BindingValue {
   param2: number
 }
 
+/**
+ * What one change in an editor does to a binding. The writer applies it to each binding it changes,
+ * as the keyboard holds that binding when the write runs, so a change carries nothing else with it.
+ */
+export type BindingEdit = (binding: BindingValue) => BindingValue
+
+export const sameBinding = (a: BindingValue, b: BindingValue) => a.behaviorId === b.behaviorId && a.param1 === b.param1 && a.param2 === b.param2
+
 export type ParamDescriptor = BehaviorParameterValueDescription
 export type ParamSlot = 'param1' | 'param2'
 
