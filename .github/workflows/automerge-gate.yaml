@@ -16,7 +16,8 @@ jobs:
     # check on the pull request, so a new workflow needs no change to the ruleset.
     name: automerge-gate/all-passed
     runs-on: ubuntu-latest
-    # The gate fails when it times out before the jobs it waits for; CI's check takes about 3 minutes.
+    # The gate fails when it times out before the jobs it waits for finish, so this stays well above
+    # the slowest of them.
     timeout-minutes: 20
     permissions:
       checks: read
@@ -28,3 +29,26 @@ jobs:
           # Private mode writes a commit status, which a pull request from a fork has no token for.
           # In public mode the job's own result is the check.
           gate-mode: public
+      # The action judges check runs, and a workflow run that ended before it created a job (a
+      # broken workflow file, a run waiting for approval) has none, so the action passes it.
+      - name: Fail on a workflow run that ended without a job
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          # Assigned before the loop: bash -e does not stop on a failed command in a for list, so a
+          # listing that failed there would check nothing and pass. Runs are kept to this pull
+          # request's head repository: a fork can push the same commit and leave runs waiting for
+          # approval, which would otherwise fail this gate.
+          runs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$SHA&per_page=100" \
+            --jq '.workflow_runs[] | select(.head_repository.full_name == env.HEAD_REPO and .status == "completed" and (.conclusion | IN("success", "skipped", "neutral", "cancelled") | not)) | .id')
+          failed=0
+          for run in $runs; do
+            jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?filter=all" --jq .total_count)
+            if [ "$jobs" = 0 ]; then
+              echo "::error::Workflow run $run ended without a job: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run"
+              failed=1
+            fi
+          done
+          exit "$failed"
